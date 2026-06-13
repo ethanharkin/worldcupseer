@@ -19,6 +19,7 @@ export default function Home() {
   const [matches, setMatches] = useState<StatsbombMatch[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<StatsbombMatch | null>(null);
   const [selectedFixture, setSelectedFixture] = useState<Fixture | null>(null);
+  const [view, setView] = useState<"live" | "wc2022">("live");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -35,6 +36,7 @@ export default function Home() {
         setMatches(ms);
         if (fx.length) setSelectedFixture(fx[0]);
         if (ms.length) setSelectedMatch(ms[0]);
+        setView(fx.length ? "live" : "wc2022");
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to reach backend");
       } finally {
@@ -44,6 +46,7 @@ export default function Home() {
   }, []);
 
   const hasLive = fixtures.length > 0;
+  const hasWc = matches.length > 0;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -65,10 +68,26 @@ export default function Home() {
 
       <div className="flex flex-1 flex-col md:flex-row">
         <aside className="w-full shrink-0 border-b rule md:w-80 md:border-b-0 md:border-r">
-          <div className="flex items-center justify-between border-b rule px-4 py-2">
-            <span className="font-mono text-[11px] uppercase tracking-widest text-muted">
-              {hasLive ? "Fixtures" : "World Cup 2022 · calibration"}
-            </span>
+          <div className="flex items-center gap-2 border-b rule px-3 py-2">
+            {hasLive && (
+              <RailTab
+                label={`Fixtures · ${fixtures.length}`}
+                active={view === "live"}
+                onClick={() => setView("live")}
+              />
+            )}
+            {hasWc && (
+              <RailTab
+                label="WC2022 · duels"
+                active={view === "wc2022"}
+                onClick={() => setView("wc2022")}
+              />
+            )}
+            {!hasLive && !hasWc && (
+              <span className="font-mono text-[11px] uppercase tracking-widest text-muted">
+                No data
+              </span>
+            )}
           </div>
           {loading ? (
             <p className="p-4 text-sm text-muted">Loading…</p>
@@ -80,7 +99,7 @@ export default function Home() {
                 then reload.
               </p>
             </div>
-          ) : hasLive ? (
+          ) : view === "live" ? (
             <FixtureRail
               fixtures={fixtures}
               selectedId={selectedFixture?.id ?? null}
@@ -98,9 +117,9 @@ export default function Home() {
         </aside>
 
         <main className="flex-1 p-4 md:p-6">
-          {hasLive && selectedFixture ? (
+          {view === "live" && selectedFixture ? (
             <FixtureView fixture={selectedFixture} />
-          ) : selectedMatch ? (
+          ) : view === "wc2022" && selectedMatch ? (
             <MatchView match={selectedMatch} live={hasLive} />
           ) : (
             <Empty />
@@ -108,6 +127,27 @@ export default function Home() {
         </main>
       </div>
     </div>
+  );
+}
+
+function RailTab({
+  label,
+  active,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`border rule px-2 py-1 font-mono text-[10px] uppercase tracking-wide row-hover ${
+        active ? "bg-surface text-signal" : "text-muted"
+      }`}
+    >
+      {label}
+    </button>
   );
 }
 
