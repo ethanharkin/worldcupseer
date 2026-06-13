@@ -7,7 +7,7 @@ insufficient results) — never a fabricated number.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Fixture, Player, PlayerRate, TeamRate
@@ -18,8 +18,14 @@ from app.models.factors import compute_baselines
 from app.models.goals import anytime_assist, anytime_goalscorer
 from app.models.shots import shots_prop, sot_prop
 from app.models.shrinkage import apply_shrinkage, compute_player_baselines
+from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key
 from app.services.freshness import freshness_for
+
+# Player-rate source preference: fresh club-season form (FBref) over WC2022 floor.
+_PLAYER_SOURCE_RANK = {"fbref": 3, "api-football": 2, "statsbomb": 1}
+# Team-rate source preference for opponent merging (form goals, statsbomb fouls/corners).
+_TEAM_SOURCE_RANK = {"api-football-form": 3, "api-football": 2, "statsbomb": 1}
 
 # Event-complete sources: an unobserved counting stat is a real zero, so rates can
 # be shrunk toward the population baseline rather than dropped as "insufficient".
@@ -110,49 +116,62 @@ def _team_rates(session: Session, source: str, competition: str, season: str) ->
 def player_props(
     session: Session,
     *,
-    player_name_key: str,
-    source: str,
-    competition: str,
-    season: str,
+    player_name_key: str | None = None,
+    player_rate: PlayerRate | None = None,
+    source: str | None = None,
+    competition: str | None = None,
+    season: str | None = None,
     opponent_team_key: str | None = None,
+    opponent_form: OpponentForm | None = None,
     expected_minutes: float = 90.0,
     minutes_confirmed: bool = False,
     neutral: bool = True,
 ) -> list:
-    """Run all player-level props for one player vs an optional opponent."""
-    pr = _resolve_player(session, player_name_key, source, competition, season)
+    """Run all player-level props for one player vs an optional opponent.
+
+    Either pass `player_rate` directly (the player board resolves the freshest
+    source itself), or `player_name_key` + source/competition/season to look it up.
+    `opponent_form` overrides the internal opponent lookup so the opponent factor
+    can come from a different (e.g. national-team) source than the player rate.
+    """
+    pr = player_rate or _resolve_player(session, player_name_key, source, competition, season)
     if pr is None:
         return []
+    # Use the resolved rate's own context for baselines/shrinkage.
+    src, comp, ssn = pr.source, pr.competition, pr.season
 
-    opp_rate = None
-    if opponent_team_key:
-        opp_rate = session.execute(
-            select(TeamRate).where(
-                TeamRate.name_key == opponent_team_key,
-                TeamRate.source == source,
-                TeamRate.competition == competition,
-                TeamRate.season == season,
-            )
-        ).scalar_one_or_none()
+    if opponent_form is not None:
+        opp = opponent_form
+    else:
+        opp_rate = None
+        if opponent_team_key:
+            opp_rate = session.execute(
+                select(TeamRate).where(
+                    TeamRate.name_key == opponent_team_key,
+                    TeamRate.source == src,
+                    TeamRate.competition == comp,
+                    TeamRate.season == ssn,
+                )
+            ).scalar_one_or_none()
+        opp = _opponent_form(opp_rate)
 
-    baselines = compute_baselines(_team_rates(session, source, competition, season))
+    baselines = compute_baselines(_team_rates(session, src, comp, ssn))
     player = _player_form(pr)
 
     # Shrink small-sample rates toward the population baseline (empirical Bayes).
-    complete = source in _COMPLETE_SOURCES
+    complete = src in _COMPLETE_SOURCES
     all_player_rates = list(
         session.execute(
             select(PlayerRate).where(
-                PlayerRate.source == source,
-                PlayerRate.competition == competition,
-                PlayerRate.season == season,
+                PlayerRate.source == src,
+                PlayerRate.competition == comp,
+                PlayerRate.season == ssn,
             )
         ).scalars()
     )
     player_baselines = compute_player_baselines(all_player_rates, complete=complete)
     player = apply_shrinkage(player, player_baselines, complete=complete)
 
-    opp = _opponent_form(opp_rate)
     setup = MatchSetup(
         baselines=baselines,
         expected_minutes=expected_minutes,
@@ -208,6 +227,58 @@ def _pick(props: list, market: str, line=None):
     return None
 
 
+def best_player_rate(session: Session, name_key_val: str | None) -> PlayerRate | None:
+    """Best player rate across sources for a name — freshest source, most minutes."""
+    if not name_key_val:
+        return None
+    rows = session.execute(
+        select(PlayerRate).where(PlayerRate.name_key == name_key_val)
+    ).scalars().all()
+    if not rows:
+        return None
+    return max(rows, key=lambda r: (_PLAYER_SOURCE_RANK.get(r.source, 0), r.minutes or 0))
+
+
+def _merged_opponent_form(
+    session: Session, team_id: int | None, team_name: str | None
+) -> OpponentForm | None:
+    """Build an opponent profile by taking each metric from the best source that
+    has it (goals from fresh form; fouls/corners from StatsBomb, which carries them)."""
+    keys = {canonical_team_key(team_name), name_key(team_name)} - {None}
+    conds = []
+    if team_id is not None:
+        conds.append(TeamRate.team_id == team_id)
+    if keys:
+        conds.append(TeamRate.name_key.in_(keys))
+    if not conds:
+        return None
+    rows = session.execute(select(TeamRate).where(or_(*conds))).scalars().all()
+    if not rows:
+        return None
+    rows.sort(key=lambda r: _TEAM_SOURCE_RANK.get(r.source, 0), reverse=True)
+
+    def pick(attr: str):
+        for r in rows:
+            v = getattr(r, attr, None)
+            if v is not None:
+                return v
+        return None
+
+    return OpponentForm(
+        shots_against_per90=pick("shots_against_per90"),
+        goals_against_per90=pick("goals_against_per90"),
+        xg_against_per90=pick("xg_against_per90"),
+        corners_against_per90=pick("corners_against_per90"),
+        fouls_against_per90=pick("fouls_against_per90"),
+        yellow_against_per90=pick("yellow_against_per90"),
+        corners_for_per90=pick("corners_for_per90"),
+        fouls_for_per90=pick("fouls_for_per90"),
+        goals_for_per90=pick("goals_for_per90"),
+        xg_for_per90=pick("xg_for_per90"),
+        shots_for_per90=pick("shots_for_per90"),
+    )
+
+
 def fixture_player_props(
     session: Session,
     fixture_id: int,
@@ -224,18 +295,20 @@ def fixture_player_props(
     if fx is None or fx.home_team is None or fx.away_team is None:
         return None
 
-    def board_for(team, opponent_name) -> dict:
+    def board_for(team, opponent_team) -> dict:
         players = session.execute(
             select(Player).where(Player.team_id == team.id)
         ).scalars().all()
+        opp_form = _merged_opponent_form(session, opponent_team.id, opponent_team.name)
         scorers, foulers, cards = [], [], []
         for pl in players:
             if not pl.name_key:
                 continue
+            pr = best_player_rate(session, pl.name_key)
+            if pr is None:
+                continue
             props = player_props(
-                session, player_name_key=pl.name_key, source=source,
-                competition=competition, season=season,
-                opponent_team_key=name_key(opponent_name),
+                session, player_rate=pr, opponent_form=opp_form,
                 expected_minutes=expected_minutes,
             )
             if not props:
@@ -257,7 +330,8 @@ def fixture_player_props(
 
     return {
         "fixture_id": fixture_id,
-        "source_note": f"player rates: {source} {competition} {season} (matched by name)",
-        "home": board_for(fx.home_team, fx.away_team.name),
-        "away": board_for(fx.away_team, fx.home_team.name),
+        "source_note": "player rates: freshest available per player (FBref club season "
+                       "preferred, StatsBomb WC2022 fallback); opponent merged across sources",
+        "home": board_for(fx.home_team, fx.away_team),
+        "away": board_for(fx.away_team, fx.home_team),
     }

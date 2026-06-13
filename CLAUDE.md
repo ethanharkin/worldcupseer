@@ -115,6 +115,7 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `team-form [--last N]` | recent form, opponent-adjusted strengths (freshest rates) |
 | `team-stats` | current-season team goals/cards (empty until games are played) |
 | `squads` | ingest each team's squad (players + positions) for the player board |
+| `fbref-players --leagues "Big 5 European Leagues Combined" --seasons 2526` | fresh current-season club player rates (fouls C/D, shots, xG…) |
 | `lineups-upcoming --hours N` | lineups for upcoming games (feeds duels) |
 | `odds` | bulk h2h odds for all games (1 credit) |
 | `event-odds --hours N --markets totals,btts` | richer markets for games in a window |

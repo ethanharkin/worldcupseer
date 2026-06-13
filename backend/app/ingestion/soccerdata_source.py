@@ -111,9 +111,14 @@ def ingest_fbref_player_rates(
         frames: dict[str, pd.DataFrame] = {}
         for stat_type in ("standard", "shooting", "misc", "passing"):
             try:
-                frames[stat_type] = _flatten_columns(
+                df = _flatten_columns(
                     fbref.read_player_season_stats(stat_type=stat_type).reset_index()
                 )
+                if "player" in df.columns:
+                    # Precompute the normalised name key ONCE (not per-player-per-row).
+                    df["_nk"] = df["player"].map(lambda x: name_key(str(x)))
+                    df["_season"] = df["season"].astype(str) if "season" in df.columns else ""
+                frames[stat_type] = df
             except Exception as exc:  # noqa: BLE001 — one stat type failing isn't fatal
                 logger.warning("FBref %s failed: %s", stat_type, exc)
 
@@ -122,24 +127,41 @@ def ingest_fbref_player_rates(
             result.message = "FBref standard stats unavailable; no rates written"
             return 0
 
+        # Index the secondary stat frames by (name_key, season) for O(1) merge.
+        indexes: dict[str, dict] = {}
+        for st, df in frames.items():
+            if st == "standard" or "_nk" not in df.columns:
+                continue
+            d: dict[tuple, dict] = {}
+            for rec in df.to_dict("records"):
+                key = (rec.get("_nk"), rec.get("_season", ""))
+                if key[0]:
+                    d.setdefault(key, rec)
+            indexes[st] = d
+
         written = 0
-        base = frames["standard"]
-        for _, srow in base.iterrows():
-            pname = _find(srow, ("player",))
+        for srec in frames["standard"].to_dict("records"):
+            pname = srec.get("player")
             if not pname:
                 continue
-            nkey = name_key(str(pname))
-            season = str(_find(srow, ("season",)) or "")
-            team_name = _find(srow, ("team",)) or _find(srow, ("squad",))
+            nkey = srec.get("_nk")
+            season = srec.get("_season", "")
+            team_name = srec.get("team") or srec.get("squad")
+
+            merged_d = dict(srec)
+            for idx in indexes.values():
+                r = idx.get((nkey, season))
+                if r:
+                    merged_d.update(r)
+            merged = pd.Series(merged_d)
+            srow = merged
 
             minutes = to_int(_find(srow, ("min",), ("playing", "min")))
             matches = to_int(_find(srow, ("mp",), ("playing", "mp"), ("matches",)))
 
-            merged = _merge_player_row(frames, nkey, season)
-
             rate = _get_or_make_player_rate(session, nkey, SOURCE_FBREF,
                                             comp=str(leagues), season=season)
-            rate.player_id = _link_player(session, nkey)
+            # Board matches by name_key; skip the per-player id lookup for speed.
             rate.player_name = str(pname)
             rate.team_name = str(team_name) if team_name is not None else None
             rate.matches = matches
