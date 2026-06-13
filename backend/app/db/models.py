@@ -287,6 +287,29 @@ class IngestionLog(Base):
     message: Mapped[str | None] = mapped_column(Text)
 
 
+class LlmCache(Base):
+    """Cache of LLM language outputs so we don't pay to regenerate on page load.
+
+    Keyed by a hash of (model, system, user prompt). Stores the prompt for audit —
+    so we can always verify the model was given real numbers and asked to write
+    around them, never to invent them.
+    """
+
+    __tablename__ = "llm_cache"
+    __table_args__ = (UniqueConstraint("cache_key", name="uq_llm_cache_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cache_key: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(40), index=True)  # value_summary / context / ...
+    model: Mapped[str] = mapped_column(String(60))
+    system_prompt: Mapped[str | None] = mapped_column(Text)
+    user_prompt: Mapped[str] = mapped_column(Text)
+    response: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
 class ApiUsage(Base):
     """Daily request counter per source, to honour free-tier budgets locally."""
 

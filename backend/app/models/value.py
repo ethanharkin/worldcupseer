@@ -86,6 +86,8 @@ class ValueAssessment:
 
     confidence: str = "insufficient"
     notes: list[str] = field(default_factory=list)
+    # Optional LLM-written explanation (language only; never a source of numbers).
+    summary: str | None = None
 
 
 def assess_value(

@@ -46,6 +46,7 @@ def assess_player_market(
     season: str = "2022",
     expected_minutes: float = 90.0,
     bookmaker: str = "paddypower",
+    explain: bool = False,
 ) -> ValueAssessment | None:
     """Assess one market for one player against a bookmaker price.
 
@@ -73,7 +74,7 @@ def assess_player_market(
     if under_odds is not None:
         fair, _fair_under, overround = devig_two_way(over_odds, under_odds)
 
-    return assess_value(
+    assessment = assess_value(
         market=market,
         selection=prop.selection,
         model_probability=prop.probability,
@@ -85,3 +86,10 @@ def assess_player_market(
         confidence=prop.confidence,
         **_staking_kwargs(),
     )
+
+    if explain:
+        from app.llm.summaries import summarize_value
+
+        assessment.summary = summarize_value(session, assessment, prop)
+
+    return assessment

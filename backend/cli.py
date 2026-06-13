@@ -283,6 +283,7 @@ def cmd_value(
     line: float = typer.Option(None, help="Line (e.g. 1.5 for shots)"),
     opponent: str = typer.Option(None),
     minutes: float = typer.Option(90.0),
+    explain: bool = typer.Option(False, help="Add an LLM write-up (needs ANTHROPIC_API_KEY)"),
     source: str = typer.Option("statsbomb"),
     competition: str = typer.Option("International - FIFA World Cup"),
     season: str = typer.Option("2022"),
@@ -296,7 +297,7 @@ def cmd_value(
             session, player=player, market=market, over_odds=over_odds,
             under_odds=under_odds, line=line, opponent=opponent,
             source=source, competition=competition, season=season,
-            expected_minutes=minutes,
+            expected_minutes=minutes, explain=explain,
         )
     if a is None:
         typer.echo("No model probability for that player/market (insufficient data?).")
@@ -314,6 +315,25 @@ def cmd_value(
         typer.echo(f"  stake      {a.suggested_stake:.2f} ({a.kelly_multiplier:g}xKelly of {a.full_kelly_fraction:.3f})")
     for n in a.notes:
         typer.echo(f"  note: {n}")
+    if a.summary:
+        typer.echo(f"\n  write-up: {a.summary}")
+    elif explain:
+        typer.echo("\n  (no write-up: ANTHROPIC_API_KEY not set or LLM unavailable)")
+
+
+@app.command("parse-news")
+def cmd_parse_news(text: str = typer.Argument(..., help="Free-text team news to structure")) -> None:
+    """Structure pasted team-news text into availability/minutes factors via the LLM."""
+    from app.llm.summaries import structure_injury_text
+
+    init_db()
+    with session_scope() as session:
+        result = structure_injury_text(session, text)
+    if result is None:
+        typer.echo("No structured output (ANTHROPIC_API_KEY not set or unparseable).")
+        raise typer.Exit()
+    import json as _json
+    typer.echo(_json.dumps(result, indent=2))
 
 
 @app.command("manual-odds")

@@ -343,6 +343,7 @@ def player_value(
     line: float | None = Query(None),
     opponent: str | None = Query(None),
     minutes: float = Query(90.0, ge=1, le=120),
+    explain: bool = Query(False, description="Add an LLM write-up if a key is set"),
     source: str = Query("statsbomb"),
     competition: str = Query("International - FIFA World Cup"),
     season: str = Query("2022"),
@@ -355,6 +356,7 @@ def player_value(
         session, player=player, market=market, over_odds=over_odds,
         under_odds=under_odds, line=line, opponent=opponent, source=source,
         competition=competition, season=season, expected_minutes=minutes,
+        explain=explain,
     )
     if a is None:
         raise HTTPException(404, "no model probability for that player/market (insufficient data?)")

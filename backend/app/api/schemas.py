@@ -172,6 +172,7 @@ class ValueOut(BaseModel):
     suggested_stake: float | None
     confidence: str
     notes: list[str]
+    summary: str | None = None
 
 
 class IngestionLogOut(BaseModel):
