@@ -193,6 +193,60 @@ def cmd_props(
             )
 
 
+@app.command("wc-matches")
+def cmd_wc_matches(
+    competition_id: int = typer.Argument(43),
+    season_id: int = typer.Argument(106),
+    grep: str = typer.Option(None, help="Filter by team name"),
+) -> None:
+    """List matches (id + teams) for a World Cup edition."""
+    from app.ingestion import statsbomb_source
+    for m in statsbomb_source.list_match_fixtures(competition_id, season_id):
+        line = f"{m['match_id']}  {m['home']} v {m['away']}  ({m['stage']})"
+        if not grep or grep.lower() in line.lower():
+            typer.echo(line)
+
+
+@app.command("duels")
+def cmd_duels(
+    match_id: int,
+    source: str = typer.Option("statsbomb"),
+    competition: str = typer.Option("International - FIFA World Cup"),
+    season: str = typer.Option("2022"),
+) -> None:
+    """Build positional duels for a StatsBomb match and show foul/card elevation."""
+    from app.ingestion import statsbomb_source
+    from app.services.matchup_service import build_match_duels
+
+    init_db()
+    lineups = statsbomb_source.match_starting_positions(match_id)
+    if len(lineups) != 2:
+        typer.echo("Could not read two starting XIs for that match.")
+        raise typer.Exit()
+    (home_team, home_lineup), (away_team, away_lineup) = list(lineups.items())
+    with session_scope() as session:
+        results = build_match_duels(
+            session,
+            home_team=home_team, away_team=away_team,
+            home_lineup=home_lineup, away_lineup=away_lineup,
+            source=source, competition=competition, season=season,
+        )
+    typer.echo(f"\n{home_team} v {away_team} — {len(results)} duels (most fouls first)\n")
+    for r in results:
+        d = r.duel
+        if r.defender_fouls.insufficient:
+            continue
+        fp = r.defender_fouls
+        cp = r.defender_card
+        cardp = f"{cp.probability:.2f}" if not cp.insufficient else "n/a"
+        typer.echo(
+            f"[{d.kind:14}] {d.defender.name[:20]:20} ({d.defender_team[:11]:11}) "
+            f"vs {d.attacker.name[:18]:18} | "
+            f"fouls E={fp.expected:.2f} (solo {r.solo_fouls_expected:.2f}, "
+            f"{r.elevation:+.0%}) P(>{fp.line})={fp.probability:.2f} P(card)={cardp}"
+        )
+
+
 @app.command("calibrate")
 def cmd_calibrate(
     competition_id: int = typer.Argument(43),

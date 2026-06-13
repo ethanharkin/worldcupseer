@@ -334,6 +334,56 @@ def player_prop_board(
     return [_prop_out(r) for r in results]
 
 
+@router.get("/duels/statsbomb", response_model=list[sc.DuelOut])
+def statsbomb_duels(
+    match_id: int = Query(..., description="StatsBomb match id"),
+    source: str = Query("statsbomb"),
+    competition: str = Query("International - FIFA World Cup"),
+    season: str = Query("2022"),
+    session: Session = Depends(get_session),
+) -> list[sc.DuelOut]:
+    """Positional duels + foul/card elevation for a StatsBomb match (demo data)."""
+    from app.ingestion import statsbomb_source
+    from app.services.matchup_service import build_match_duels
+
+    lineups = statsbomb_source.match_starting_positions(match_id)
+    if len(lineups) != 2:
+        raise HTTPException(404, "could not read two starting XIs for that match")
+    (home_team, home_lineup), (away_team, away_lineup) = list(lineups.items())
+    results = build_match_duels(
+        session,
+        home_team=home_team, away_team=away_team,
+        home_lineup=home_lineup, away_lineup=away_lineup,
+        source=source, competition=competition, season=season,
+    )
+    out = []
+    for r in results:
+        fp, cp = r.defender_fouls, r.defender_card
+        out.append(
+            sc.DuelOut(
+                kind=r.duel.kind,
+                defender_name=r.duel.defender.name,
+                defender_team=r.duel.defender_team,
+                defender_position=r.duel.defender.position,
+                attacker_name=r.duel.attacker.name,
+                attacker_team=r.duel.attacker_team,
+                attacker_position=r.duel.attacker.position,
+                defender_fouls_committed_per90=r.defender_fouls_committed_per90,
+                attacker_fouls_drawn_per90=r.attacker_fouls_drawn_per90,
+                solo_fouls_expected=r.solo_fouls_expected,
+                duel_fouls_expected=r.duel_fouls_expected,
+                elevation=r.elevation,
+                foul_line=fp.line,
+                foul_prob=fp.probability,
+                card_prob=cp.probability,
+                confidence=fp.confidence,
+                insufficient=fp.insufficient,
+                notes=fp.notes,
+            )
+        )
+    return out
+
+
 @router.get("/ingestion/log", response_model=list[sc.IngestionLogOut])
 def ingestion_log(
     session: Session = Depends(get_session),

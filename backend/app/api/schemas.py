@@ -132,6 +132,27 @@ class PropOut(BaseModel):
     notes: list[str]
 
 
+class DuelOut(BaseModel):
+    kind: str
+    defender_name: str
+    defender_team: str
+    defender_position: str
+    attacker_name: str
+    attacker_team: str
+    attacker_position: str
+    defender_fouls_committed_per90: float | None
+    attacker_fouls_drawn_per90: float | None
+    solo_fouls_expected: float | None
+    duel_fouls_expected: float | None
+    elevation: float | None
+    foul_line: float | None
+    foul_prob: float | None
+    card_prob: float | None
+    confidence: str
+    insufficient: bool
+    notes: list[str]
+
+
 class IngestionLogOut(BaseModel):
     id: int
     started_at: datetime

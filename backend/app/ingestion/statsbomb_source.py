@@ -46,6 +46,48 @@ def available() -> bool:
     return _AVAILABLE
 
 
+def match_starting_positions(match_id: int) -> dict[str, list[tuple[str, str]]]:
+    """Return {team_name: [(player_name, position_name), ...]} for the starting XIs.
+
+    Used to demonstrate the matchup engine on real fixtures without an API key.
+    """
+    if not _AVAILABLE:
+        return {}
+    ev = sb.events(match_id=match_id)
+    out: dict[str, list[tuple[str, str]]] = {}
+    for _, r in ev[ev["type"] == "Starting XI"].iterrows():
+        team = str(r.get("team"))
+        tactics = r.get("tactics")
+        if not isinstance(tactics, dict):
+            continue
+        lineup = []
+        for entry in tactics.get("lineup", []):
+            pl = entry.get("player", {}) or {}
+            pos = (entry.get("position") or {}).get("name") or ""
+            if pl.get("name"):
+                lineup.append((pl["name"], pos))
+        out[team] = lineup
+    return out
+
+
+def list_match_fixtures(competition_id: int, season_id: int) -> list[dict[str, Any]]:
+    """Light match list (id + teams) for picking a fixture to analyse."""
+    if not _AVAILABLE:
+        return []
+    matches = sb.matches(competition_id=competition_id, season_id=season_id)
+    out = []
+    for _, m in matches.iterrows():
+        out.append(
+            {
+                "match_id": int(m["match_id"]),
+                "home": str(m["home_team"]),
+                "away": str(m["away_team"]),
+                "stage": str(m.get("competition_stage", "")),
+            }
+        )
+    return out
+
+
 def list_worldcups() -> list[dict[str, Any]]:
     """Return open-data competitions whose name contains 'World Cup'."""
     if not _AVAILABLE:
