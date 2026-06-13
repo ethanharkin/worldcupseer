@@ -94,10 +94,12 @@ fractional Kelly**.
 - **FBref** via `soccerdata` (free, scraped, slow). Available leagues: Big-5
   (combined + individual), Serie A, and internationals (INT-World Cup,
   INT-European Championship). The free big-5 tables expose goals/shots/SoT/fouls/
-  cards but **not xG** — so xG is **backfilled per player** from a source that has
-  it (StatsBomb, internationals); the scorer model uses realised goals/90 when no
-  xG is available anywhere. National-team players are covered via the international
-  competitions (club leagues beyond big-5 need custom soccerdata config).
+  cards but **not xG**. xG/xA come from **Understat** (`understat-players`, the
+  xG-native source) and are **backfilled per player** when the primary rate lacks
+  them (prefer Understat current season > StatsBomb 2022); the scorer model uses
+  realised goals/90 only when no xG exists anywhere. National-team players are
+  covered via the international competitions (club leagues beyond big-5 need custom
+  soccerdata config).
 - **StatsBomb** open data (free, no key) — WC2022 player + team rates, calibration.
 
 ## How to run
@@ -120,7 +122,8 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `team-form [--last N]` | recent form, opponent-adjusted strengths (freshest rates) |
 | `team-stats` | current-season team goals/cards (empty until games are played) |
 | `squads` | ingest each team's squad (players + positions) for the player board |
-| `fbref-players --leagues "Big 5 European Leagues Combined" --seasons 2526` | fresh current-season club player rates (fouls C/D, shots, xG…) |
+| `fbref-players --leagues "Big 5 European Leagues Combined" --seasons 2526` | fresh club player rates (fouls C/D, shots, cards) — FBref free tables have NO xG |
+| `understat-players` | current-season xG/xA (the xG-native source); backfills xG into the board |
 | `lineups-upcoming --hours N` | lineups for upcoming games (feeds duels) |
 | `odds` | bulk h2h odds for all games (1 credit) |
 | `event-odds --hours N --markets totals,btts` | richer markets for games in a window |

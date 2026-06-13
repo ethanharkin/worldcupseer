@@ -247,6 +247,22 @@ def cmd_fbref_players(
     typer.echo(f"Player rate rows written: {n}")
 
 
+@app.command("understat-players")
+def cmd_understat_players(
+    leagues: str = typer.Option("ENG-Premier League,ESP-La Liga,ITA-Serie A,GER-Bundesliga,FRA-Ligue 1"),
+    seasons: str = typer.Option("2526"),
+) -> None:
+    """Ingest Understat player xG/xA (the xG-native source) for current-season form.
+
+    Backfills real xG into the player board where FBref's free tables don't carry it.
+    """
+    init_db()
+    llist = [l.strip() for l in leagues.split(",") if l.strip()]
+    with session_scope() as session:
+        n = soccerdata_source.ingest_understat_player_rates(session, llist, seasons)
+    typer.echo(f"Understat player rate rows written: {n}")
+
+
 @app.command("fbref-teams")
 def cmd_fbref_teams(
     leagues: str = typer.Option(..., help='e.g. "ENG-Premier League"'),

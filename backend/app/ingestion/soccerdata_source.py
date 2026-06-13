@@ -334,3 +334,69 @@ def _get_or_make_team_rate(session: Session, nkey: str | None, source: str,
     rate = TeamRate(name_key=nkey, source=source, competition=comp, season=season)
     session.add(rate)
     return rate
+
+
+SOURCE_UNDERSTAT = "understat"
+
+
+def ingest_understat_player_rates(
+    session: Session, leagues: list[str] | str, seasons: list[str] | str
+) -> int:
+    """Ingest Understat player season stats — the xG-native source. Stores per-90
+    xG, xA, shots, goals, assists, key passes, cards (no fouls — that's FBref's job).
+    The board backfills xG/xA from here for current-season players."""
+    from sqlalchemy import select as _select
+
+    with ingestion_run(session, SOURCE_UNDERSTAT, "player_season_stats") as result:
+        if not _AVAILABLE:
+            result.status = "skipped"
+            result.message = f"soccerdata unavailable: {_IMPORT_ERROR}"
+            return 0
+
+        us = sd.Understat(leagues=leagues, seasons=seasons)
+        try:
+            df = us.read_player_season_stats().reset_index()
+        except Exception as exc:  # noqa: BLE001
+            result.status = "partial"
+            result.message = f"Understat read failed: {exc}"
+            return 0
+
+        written = 0
+        for rec in df.to_dict("records"):
+            pname = rec.get("player")
+            if not pname:
+                continue
+            nkey = name_key(str(pname))
+            season = str(rec.get("season", ""))
+            minutes = to_int(rec.get("minutes"))
+
+            existing = session.execute(
+                _select(PlayerRate).where(
+                    PlayerRate.name_key == nkey,
+                    PlayerRate.source == SOURCE_UNDERSTAT,
+                    PlayerRate.competition == str(leagues),
+                    PlayerRate.season == season,
+                )
+            ).scalar_one_or_none()
+            rate = existing or PlayerRate(
+                name_key=nkey, source=SOURCE_UNDERSTAT,
+                competition=str(leagues), season=season,
+            )
+            if existing is None:
+                session.add(rate)
+            rate.player_name = str(pname)
+            rate.team_name = str(rec.get("team")) if rec.get("team") is not None else None
+            rate.minutes = minutes
+            rate.matches = to_int(rec.get("matches"))
+            rate.xg_per90 = per90(rec.get("xg"), minutes)
+            rate.xa_per90 = per90(rec.get("xa"), minutes)
+            rate.shots_per90 = per90(rec.get("shots"), minutes)
+            rate.goals_per90 = per90(rec.get("goals"), minutes)
+            rate.assists_per90 = per90(rec.get("assists"), minutes)
+            rate.key_passes_per90 = per90(rec.get("key_passes"), minutes)
+            rate.yellow_per90 = per90(rec.get("yellow_cards"), minutes)
+            shots = to_float(rec.get("shots"))
+            written += 1
+        session.commit()
+        result.rows_written = written
+        return written

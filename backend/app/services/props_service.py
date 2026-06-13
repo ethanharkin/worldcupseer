@@ -176,12 +176,19 @@ def player_props(
     # rate lacks them, take them from another source for the same player that does
     # (StatsBomb, internationals). Each metric uses its best available source.
     if (player.xg_per90 is None or player.xa_per90 is None) and pr.name_key:
-        backfill = session.execute(
+        xg_rows = session.execute(
             select(PlayerRate).where(
                 PlayerRate.name_key == pr.name_key,
                 PlayerRate.xg_per90.is_not(None),
-            ).order_by(PlayerRate.minutes.desc().nulls_last())
-        ).scalars().first()
+            )
+        ).scalars().all()
+        # Prefer the xG-native current source (Understat), then most minutes.
+        _xg_rank = {"understat": 2, "statsbomb": 1}
+        backfill = max(
+            xg_rows,
+            key=lambda r: (_xg_rank.get(r.source, 0), r.minutes or 0),
+            default=None,
+        )
         if backfill:
             if player.xg_per90 is None:
                 player.xg_per90 = backfill.xg_per90
