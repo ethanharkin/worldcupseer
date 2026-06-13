@@ -132,6 +132,13 @@ class PropOut(BaseModel):
     notes: list[str]
 
 
+class StatsbombMatchOut(BaseModel):
+    match_id: int
+    home: str
+    away: str
+    stage: str
+
+
 class DuelOut(BaseModel):
     kind: str
     defender_name: str

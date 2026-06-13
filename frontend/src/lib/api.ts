@@ -78,6 +78,78 @@ export interface PlayerRate {
   freshness: Freshness;
 }
 
+export interface AdjustmentFactor {
+  name: string;
+  value: number;
+  applied: boolean;
+  basis: string;
+}
+
+export interface Prop {
+  market: string;
+  selection: string;
+  line: number | null;
+  probability: number | null;
+  expected: number | null;
+  base_rate: number | null;
+  confidence: "insufficient" | "low" | "medium" | "high";
+  sample_matches: number | null;
+  sample_minutes: number | null;
+  insufficient: boolean;
+  factors: AdjustmentFactor[];
+  notes: string[];
+}
+
+export interface Duel {
+  kind: string;
+  defender_name: string;
+  defender_team: string;
+  defender_position: string;
+  attacker_name: string;
+  attacker_team: string;
+  attacker_position: string;
+  defender_fouls_committed_per90: number | null;
+  attacker_fouls_drawn_per90: number | null;
+  solo_fouls_expected: number | null;
+  duel_fouls_expected: number | null;
+  elevation: number | null;
+  foul_line: number | null;
+  foul_prob: number | null;
+  card_prob: number | null;
+  confidence: string;
+  insufficient: boolean;
+  notes: string[];
+}
+
+export interface ValueResult {
+  market: string;
+  selection: string;
+  line: number | null;
+  bookmaker: string;
+  model_probability: number;
+  decimal_odds: number;
+  implied_probability: number;
+  fair_probability: number;
+  devigged: boolean;
+  overround: number | null;
+  edge: number;
+  ev_per_unit: number;
+  is_value: boolean;
+  full_kelly_fraction: number;
+  kelly_multiplier: number;
+  suggested_stake: number | null;
+  confidence: string;
+  notes: string[];
+  summary: string | null;
+}
+
+export interface StatsbombMatch {
+  match_id: number;
+  home: string;
+  away: string;
+  stage: string;
+}
+
 async function getJSON<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
   if (!res.ok) {
@@ -92,6 +164,35 @@ export const api = {
     getJSON<Fixture[]>(`/api/fixtures?upcoming_only=${upcomingOnly}`),
   searchRates: (q: string) =>
     getJSON<PlayerRate[]>(`/api/rates/search?q=${encodeURIComponent(q)}`),
+  statsbombMatches: () =>
+    getJSON<StatsbombMatch[]>("/api/statsbomb/matches"),
+  duels: (matchId: number) =>
+    getJSON<Duel[]>(`/api/duels/statsbomb?match_id=${matchId}`),
+  playerProps: (player: string, opponent?: string) => {
+    const q = new URLSearchParams({ player });
+    if (opponent) q.set("opponent", opponent);
+    return getJSON<Prop[]>(`/api/props/player?${q.toString()}`);
+  },
+  value: (params: {
+    player: string;
+    market: string;
+    over_odds: number;
+    under_odds?: number;
+    line?: number;
+    opponent?: string;
+    explain?: boolean;
+  }) => {
+    const q = new URLSearchParams({
+      player: params.player,
+      market: params.market,
+      over_odds: String(params.over_odds),
+    });
+    if (params.under_odds) q.set("under_odds", String(params.under_odds));
+    if (params.line !== undefined) q.set("line", String(params.line));
+    if (params.opponent) q.set("opponent", params.opponent);
+    if (params.explain) q.set("explain", "true");
+    return getJSON<ValueResult>(`/api/value/player?${q.toString()}`);
+  },
 };
 
 export { API_BASE };

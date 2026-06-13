@@ -1,26 +1,37 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { api, type Fixture, type Status } from "@/lib/api";
-import { fmtKickoff } from "@/lib/format";
+import { useEffect, useState } from "react";
+import {
+  api,
+  type Fixture,
+  type StatsbombMatch,
+  type Status,
+} from "@/lib/api";
 import { SourceBar } from "@/components/SourceBar";
 import { FixtureRail } from "@/components/FixtureRail";
-import { RatesPanel } from "@/components/RatesPanel";
+import { DuelCards } from "@/components/DuelCards";
+import { PropBoard } from "@/components/PropBoard";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [matches, setMatches] = useState<StatsbombMatch[]>([]);
+  const [selectedMatch, setSelectedMatch] = useState<StatsbombMatch | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     (async () => {
       try {
-        const [st, fx] = await Promise.all([api.status(), api.fixtures()]);
+        const [st, fx, ms] = await Promise.all([
+          api.status(),
+          api.fixtures().catch(() => [] as Fixture[]),
+          api.statsbombMatches().catch(() => [] as StatsbombMatch[]),
+        ]);
         setStatus(st);
         setFixtures(fx);
-        if (fx.length) setSelectedId(fx[0].id);
+        setMatches(ms);
+        if (ms.length) setSelectedMatch(ms[0]);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to reach backend");
       } finally {
@@ -29,14 +40,10 @@ export default function Home() {
     })();
   }, []);
 
-  const selected = useMemo(
-    () => fixtures.find((f) => f.id === selectedId) ?? null,
-    [fixtures, selectedId],
-  );
+  const hasLive = fixtures.length > 0;
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Header */}
       <header className="flex items-baseline justify-between border-b rule px-4 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="font-display text-xl font-extrabold tracking-tight text-text">
@@ -53,11 +60,12 @@ export default function Home() {
 
       {status && <SourceBar sources={status.sources} />}
 
-      {/* Body: left rail + main panel */}
       <div className="flex flex-1 flex-col md:flex-row">
         <aside className="w-full shrink-0 border-b rule md:w-80 md:border-b-0 md:border-r">
-          <div className="border-b rule px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-muted">
-            Fixtures
+          <div className="flex items-center justify-between border-b rule px-4 py-2">
+            <span className="font-mono text-[11px] uppercase tracking-widest text-muted">
+              {hasLive ? "Fixtures" : "World Cup 2022 · calibration"}
+            </span>
           </div>
           {loading ? (
             <p className="p-4 text-sm text-muted">Loading…</p>
@@ -65,39 +73,26 @@ export default function Home() {
             <div className="p-4 text-sm">
               <p className="text-negative">Backend unreachable.</p>
               <p className="mt-2 text-muted">
-                Start it with{" "}
-                <code className="font-mono text-signal">make dev</code> (or run
-                uvicorn on :8000), then reload.
+                Start it with <code className="font-mono text-signal">make dev</code>,
+                then reload.
               </p>
             </div>
+          ) : hasLive ? (
+            <FixtureRail fixtures={fixtures} selectedId={null} onSelect={() => {}} />
           ) : (
-            <FixtureRail
-              fixtures={fixtures}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
+            <MatchRail
+              matches={matches}
+              selectedId={selectedMatch?.match_id ?? null}
+              onSelect={setSelectedMatch}
             />
           )}
         </aside>
 
         <main className="flex-1 p-4 md:p-6">
-          {selected ? (
-            <FixtureDetail fixture={selected} />
+          {selectedMatch ? (
+            <MatchView match={selectedMatch} live={hasLive} />
           ) : (
-            <div className="max-w-prose">
-              <h2 className="font-display text-2xl font-bold text-text">
-                No match selected
-              </h2>
-              <p className="mt-3 leading-relaxed text-muted">
-                This is the Phase 1 data shell. Once fixtures are ingested they
-                appear in the left rail. The prop board, Edge Meter and Duel Cards
-                arrive in later phases — they will only ever show numbers that trace
-                to ingested data.
-              </p>
-              <div className="mt-8">
-                <SectionLabel>Player rates (live data check)</SectionLabel>
-                <RatesPanel />
-              </div>
-            </div>
+            <Empty />
           )}
         </main>
       </div>
@@ -105,58 +100,84 @@ export default function Home() {
   );
 }
 
-function FixtureDetail({ fixture }: { fixture: Fixture }) {
+function MatchRail({
+  matches,
+  selectedId,
+  onSelect,
+}: {
+  matches: StatsbombMatch[];
+  selectedId: number | null;
+  onSelect: (m: StatsbombMatch) => void;
+}) {
+  if (matches.length === 0)
+    return (
+      <p className="p-4 text-sm text-muted">
+        No matches. StatsBomb open data may be unreachable.
+      </p>
+    );
+  return (
+    <ul className="divide-y rule">
+      {matches.map((m) => (
+        <li key={m.match_id}>
+          <button
+            onClick={() => onSelect(m)}
+            className={`row-hover block w-full px-4 py-3 text-left ${
+              m.match_id === selectedId ? "bg-surface" : ""
+            }`}
+          >
+            <div className="font-display text-sm font-semibold text-text">
+              {m.home}
+              <span className="px-1 text-muted">v</span>
+              {m.away}
+            </div>
+            <div className="mt-0.5 font-mono text-[11px] text-muted">{m.stage}</div>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MatchView({ match, live }: { match: StatsbombMatch; live: boolean }) {
   return (
     <div>
       <div className="flex items-baseline justify-between">
         <h2 className="font-display text-2xl font-bold text-text">
-          {fixture.home_team?.name ?? "TBD"}
+          {match.home}
           <span className="px-2 text-muted">v</span>
-          {fixture.away_team?.name ?? "TBD"}
+          {match.away}
         </h2>
-        <span className="font-mono text-xs text-muted">
-          updated {fixture.freshness.label}
-        </span>
+        <span className="font-mono text-xs text-muted">{match.stage}</span>
       </div>
+      {!live && (
+        <p className="mt-2 font-mono text-[11px] text-muted">
+          Calibration data (WC 2022). Add an API-Football key for live 2026
+          fixtures — the same boards apply.
+        </p>
+      )}
 
-      <dl className="mt-4 grid grid-cols-2 gap-x-8 gap-y-2 font-mono text-sm md:grid-cols-4">
-        <Meta label="Kickoff" value={fmtKickoff(fixture.kickoff_utc)} />
-        <Meta label="Round" value={fixture.round ?? "—"} />
-        <Meta
-          label="Venue"
-          value={
-            fixture.venue_name
-              ? `${fixture.venue_name}${fixture.venue_city ? `, ${fixture.venue_city}` : ""}`
-              : "—"
-          }
-        />
-        <Meta label="Referee" value={fixture.referee ?? "—"} />
-      </dl>
-
-      <div className="mt-8">
-        <SectionLabel>Prop board</SectionLabel>
-        <div className="border rule bg-surface p-6 text-sm text-muted">
-          <p className="leading-relaxed">
-            The prop board (anytime scorer, shots, fouls, cards, corners) and its
-            Edge Meter activate once the modelling and value layers land
-            (Phases 2–4). Nothing is shown here until a probability traces to data.
-          </p>
-        </div>
+      <div className="mt-6">
+        <SectionLabel>Duel cards — foul/card matchups</SectionLabel>
+        <DuelCards matchId={match.match_id} />
       </div>
 
       <div className="mt-8">
-        <SectionLabel>Player rates (live data check)</SectionLabel>
-        <RatesPanel />
+        <SectionLabel>Prop board + value</SectionLabel>
+        <PropBoard defaultOpponent={match.away} />
       </div>
     </div>
   );
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
+function Empty() {
   return (
-    <div>
-      <dt className="text-[11px] uppercase tracking-wide text-muted">{label}</dt>
-      <dd className="text-text">{value}</dd>
+    <div className="max-w-prose">
+      <h2 className="font-display text-2xl font-bold text-text">No match selected</h2>
+      <p className="mt-3 leading-relaxed text-muted">
+        Select a match from the rail to see positional duel cards and the prop
+        board. Every number traces to ingested data; the Edge Meter only fills
+        amber when there is real +EV against the price you enter.
+      </p>
     </div>
   );
 }

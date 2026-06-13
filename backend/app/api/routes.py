@@ -363,6 +363,21 @@ def player_value(
     return sc.ValueOut(**a.__dict__)
 
 
+@router.get("/statsbomb/matches", response_model=list[sc.StatsbombMatchOut])
+def statsbomb_matches(
+    competition_id: int = Query(43),
+    season_id: int = Query(106),
+) -> list[sc.StatsbombMatchOut]:
+    """List StatsBomb World Cup matches for the fixtures rail (demo data, no key)."""
+    from app.ingestion import statsbomb_source
+
+    return [
+        sc.StatsbombMatchOut(match_id=m["match_id"], home=m["home"],
+                             away=m["away"], stage=m["stage"])
+        for m in statsbomb_source.list_match_fixtures(competition_id, season_id)
+    ]
+
+
 @router.get("/duels/statsbomb", response_model=list[sc.DuelOut])
 def statsbomb_duels(
     match_id: int = Query(..., description="StatsBomb match id"),
