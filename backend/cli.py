@@ -106,7 +106,27 @@ def cmd_odds() -> None:
             raise typer.Exit()
         typer.echo(f"Sport key: {key}")
         n = odds_api.ingest_match_odds(session, key)
-    typer.echo(f"Odds rows written: {n}")
+    typer.echo(f"Odds rows written: {n} (fixtures seeded from events as needed)")
+
+
+@app.command("devig")
+def cmd_devig(fixture_id: int) -> None:
+    """Show de-vigged fair probabilities for a fixture's stored bookmaker odds."""
+    from app.services.odds_service import devig_fixture
+
+    init_db()
+    with session_scope() as session:
+        markets = devig_fixture(session, fixture_id)
+    if not markets:
+        typer.echo("No stored odds for that fixture.")
+        raise typer.Exit()
+    for m in markets:
+        tag = "de-vigged" if m.devigged else "single-sided (raw)"
+        ovr = f" overround={m.overround}" if m.overround is not None else ""
+        typer.echo(f"\n[{m.bookmaker}] {m.market}" + (f" @{m.line}" if m.line is not None else "")
+                   + f"  ({tag}{ovr})")
+        for o in m.outcomes:
+            typer.echo(f"    {o.selection[:24]:24} {o.price_decimal:>6}  implied {o.implied:.3f}  fair {o.fair:.3f}")
 
 
 @app.command("fbref-players")

@@ -11,12 +11,14 @@ import { SourceBar } from "@/components/SourceBar";
 import { FixtureRail } from "@/components/FixtureRail";
 import { DuelCards } from "@/components/DuelCards";
 import { PropBoard } from "@/components/PropBoard";
+import { OddsPanel } from "@/components/OddsPanel";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [matches, setMatches] = useState<StatsbombMatch[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<StatsbombMatch | null>(null);
+  const [selectedFixture, setSelectedFixture] = useState<Fixture | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -31,6 +33,7 @@ export default function Home() {
         setStatus(st);
         setFixtures(fx);
         setMatches(ms);
+        if (fx.length) setSelectedFixture(fx[0]);
         if (ms.length) setSelectedMatch(ms[0]);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to reach backend");
@@ -78,7 +81,13 @@ export default function Home() {
               </p>
             </div>
           ) : hasLive ? (
-            <FixtureRail fixtures={fixtures} selectedId={null} onSelect={() => {}} />
+            <FixtureRail
+              fixtures={fixtures}
+              selectedId={selectedFixture?.id ?? null}
+              onSelect={(id) =>
+                setSelectedFixture(fixtures.find((f) => f.id === id) ?? null)
+              }
+            />
           ) : (
             <MatchRail
               matches={matches}
@@ -89,7 +98,9 @@ export default function Home() {
         </aside>
 
         <main className="flex-1 p-4 md:p-6">
-          {selectedMatch ? (
+          {hasLive && selectedFixture ? (
+            <FixtureView fixture={selectedFixture} />
+          ) : selectedMatch ? (
             <MatchView match={selectedMatch} live={hasLive} />
           ) : (
             <Empty />
@@ -135,6 +146,35 @@ function MatchRail({
         </li>
       ))}
     </ul>
+  );
+}
+
+function FixtureView({ fixture }: { fixture: Fixture }) {
+  const home = fixture.home_team?.name ?? "TBD";
+  const away = fixture.away_team?.name ?? "TBD";
+  return (
+    <div>
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-display text-2xl font-bold text-text">
+          {home}
+          <span className="px-2 text-muted">v</span>
+          {away}
+        </h2>
+        <span className="font-mono text-xs text-muted">
+          updated {fixture.freshness.label}
+        </span>
+      </div>
+
+      <div className="mt-6">
+        <SectionLabel>Bookmaker odds — de-vigged to fair</SectionLabel>
+        <OddsPanel fixtureId={fixture.id} />
+      </div>
+
+      <div className="mt-8">
+        <SectionLabel>Prop board + value</SectionLabel>
+        <PropBoard defaultOpponent={away} />
+      </div>
+    </div>
   );
 }
 

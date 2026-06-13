@@ -143,6 +143,23 @@ export interface ValueResult {
   summary: string | null;
 }
 
+export interface DeviggedOutcome {
+  selection: string;
+  price_decimal: number;
+  implied: number;
+  fair: number;
+}
+
+export interface DeviggedMarket {
+  bookmaker: string;
+  market: string;
+  line: number | null;
+  devigged: boolean;
+  overround: number | null;
+  is_manual: boolean;
+  outcomes: DeviggedOutcome[];
+}
+
 export interface StatsbombMatch {
   match_id: number;
   home: string;
@@ -166,6 +183,8 @@ export const api = {
     getJSON<PlayerRate[]>(`/api/rates/search?q=${encodeURIComponent(q)}`),
   statsbombMatches: () =>
     getJSON<StatsbombMatch[]>("/api/statsbomb/matches"),
+  deviggedOdds: (fixtureId: number) =>
+    getJSON<DeviggedMarket[]>(`/api/fixtures/${fixtureId}/odds/devigged`),
   duels: (matchId: number) =>
     getJSON<Duel[]>(`/api/duels/statsbomb?match_id=${matchId}`),
   playerProps: (player: string, opponent?: string) => {

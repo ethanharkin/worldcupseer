@@ -8,7 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Repo root = two levels up from this file (backend/app/config.py -> repo root).
@@ -61,6 +61,19 @@ class Settings(BaseSettings):
     # --- Server ---
     backend_host: str = Field(default="127.0.0.1", alias="BACKEND_HOST")
     backend_port: int = Field(default=8000, alias="BACKEND_PORT")
+
+    @model_validator(mode="after")
+    def _resolve_sqlite_path(self) -> "Settings":
+        """Resolve a relative sqlite path against the repo root, so the DB location
+        is stable no matter which directory the app/CLI is launched from."""
+        url = self.database_url
+        prefix = "sqlite:///"
+        if url.startswith(prefix):
+            raw = url[len(prefix):]
+            if raw and raw != ":memory:" and not Path(raw).is_absolute():
+                abs_path = (REPO_ROOT / raw).resolve()
+                self.database_url = f"{prefix}{abs_path.as_posix()}"
+        return self
 
     @property
     def odds_bookmaker_list(self) -> list[str]:

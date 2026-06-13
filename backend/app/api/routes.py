@@ -266,6 +266,30 @@ def fixture_odds(
     ]
 
 
+@router.get("/fixtures/{fixture_id}/odds/devigged", response_model=list[sc.DeviggedMarketOut])
+def fixture_odds_devigged(
+    fixture_id: int, session: Session = Depends(get_session)
+) -> list[sc.DeviggedMarketOut]:
+    """Bookmaker odds for a fixture, de-vigged into fair probabilities per market."""
+    from app.services.odds_service import devig_fixture
+
+    markets = devig_fixture(session, fixture_id)
+    return [
+        sc.DeviggedMarketOut(
+            bookmaker=m.bookmaker, market=m.market, line=m.line,
+            devigged=m.devigged, overround=m.overround, is_manual=m.is_manual,
+            outcomes=[
+                sc.DeviggedOutcomeOut(
+                    selection=o.selection, price_decimal=o.price_decimal,
+                    implied=o.implied, fair=o.fair,
+                )
+                for o in m.outcomes
+            ],
+        )
+        for m in markets
+    ]
+
+
 @router.post("/odds/manual", response_model=sc.OddsOut)
 def add_manual_odds(
     payload: sc.ManualOddsIn, session: Session = Depends(get_session)

@@ -132,6 +132,23 @@ class PropOut(BaseModel):
     notes: list[str]
 
 
+class DeviggedOutcomeOut(BaseModel):
+    selection: str
+    price_decimal: float
+    implied: float
+    fair: float
+
+
+class DeviggedMarketOut(BaseModel):
+    bookmaker: str
+    market: str
+    line: float | None
+    devigged: bool
+    overround: float | None
+    is_manual: bool
+    outcomes: list[DeviggedOutcomeOut]
+
+
 class StatsbombMatchOut(BaseModel):
     match_id: int
     home: str

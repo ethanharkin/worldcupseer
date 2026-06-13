@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -11,6 +12,19 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 
 _settings = get_settings()
+
+
+def _ensure_sqlite_dir(url: str) -> None:
+    """Create the parent directory of a sqlite file so the path works regardless
+    of the current working directory (the .env DATABASE_URL may be relative)."""
+    if not url.startswith("sqlite"):
+        return
+    path = url.split(":///", 1)[-1]
+    if path and path != ":memory:":
+        Path(path).resolve().parent.mkdir(parents=True, exist_ok=True)
+
+
+_ensure_sqlite_dir(_settings.database_url)
 
 # check_same_thread=False so FastAPI's threadpool can share the engine.
 engine = create_engine(

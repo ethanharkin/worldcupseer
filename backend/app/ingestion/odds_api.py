@@ -10,13 +10,14 @@ Free tier = 25 requests/day; every request is budget-guarded.
 
 from __future__ import annotations
 
-from datetime import timedelta
+import hashlib
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.models import Fixture, OddsSnapshot
+from app.db.models import Fixture, OddsSnapshot, Team
 from app.ingestion.budget import BudgetExceeded, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
@@ -94,7 +95,7 @@ def ingest_match_odds(
 
         written = 0
         for event in events:
-            fixture_id = _match_fixture(session, event)
+            fixture_id = _ensure_fixture(session, event, sport_key)
             for bk in event.get("bookmakers", []) or []:
                 book = bk.get("key", "unknown")
                 for market in bk.get("markets", []) or []:
@@ -124,36 +125,75 @@ def ingest_match_odds(
         return written
 
 
-def _match_fixture(session: Session, event: dict) -> int | None:
-    """Match an Odds API event to a stored fixture by team name + date.
+def _synth_id(key: str) -> int:
+    """Stable negative id from a key, so seeded rows never collide with API-Football
+    positive ids and re-running ingestion is idempotent."""
+    return -(int(hashlib.sha1(key.encode()).hexdigest()[:9], 16) % 1_900_000_000 + 1)
 
-    Returns None if no confident match — odds are still stored (with the teams in
-    the selection text via caller context), never dropped, but unlinked rows are
-    surfaced as a gap rather than guessed onto the wrong fixture.
-    """
-    home = name_key(event.get("home_team"))
-    away = name_key(event.get("away_team"))
-    commence = event.get("commence_time")
-    if not home or not away:
+
+def _parse_commence(commence: str | None) -> datetime | None:
+    if not commence:
+        return None
+    try:
+        return datetime.fromisoformat(commence.replace("Z", "+00:00"))
+    except ValueError:
         return None
 
-    candidates = session.execute(select(Fixture)).scalars().all()
-    for fx in candidates:
+
+def _ensure_team(session: Session, name: str | None) -> int | None:
+    """Find an existing team by normalised name, else seed a synthetic one."""
+    nk = name_key(name)
+    if not nk:
+        return None
+    for t in session.execute(select(Team)).scalars():
+        if name_key(t.name) == nk:
+            return t.id
+    tid = _synth_id(f"team:{nk}")
+    if session.get(Team, tid) is None:
+        session.add(Team(id=tid, name=name, national=True, source=SOURCE))
+    return tid
+
+
+def _ensure_fixture(session: Session, event: dict, sport_key: str) -> int | None:
+    """Match an Odds API event to a stored fixture, or seed one from the event.
+
+    Seeding (with a stable synthetic negative id + teams) means odds always attach
+    to a queryable fixture even when no API-Football key has populated fixtures.
+    """
+    home_name = event.get("home_team")
+    away_name = event.get("away_team")
+    home, away = name_key(home_name), name_key(away_name)
+    if not home or not away:
+        return None
+    commence = _parse_commence(event.get("commence_time"))
+
+    # Try to match an already-ingested fixture (same teams, within a day).
+    for fx in session.execute(select(Fixture)).scalars():
         h = name_key(fx.home_team.name) if fx.home_team else None
         a = name_key(fx.away_team.name) if fx.away_team else None
         if {h, a} == {home, away}:
-            # If we have kickoff + commence, require same calendar day for safety.
-            if commence and fx.kickoff_utc:
-                try:
-                    from datetime import datetime
-
-                    ct = datetime.fromisoformat(commence.replace("Z", "+00:00"))
-                    if abs((ct - fx.kickoff_utc)) > timedelta(days=1):
-                        continue
-                except ValueError:
-                    pass
+            if commence and fx.kickoff_utc and abs(commence - fx.kickoff_utc) > timedelta(days=1):
+                continue
             return fx.id
-    return None
+
+    # Seed a synthetic fixture from the event.
+    home_id = _ensure_team(session, home_name)
+    away_id = _ensure_team(session, away_name)
+    day = commence.strftime("%Y%m%d") if commence else "tbd"
+    fid = _synth_id(f"fx:{sport_key}:{min(home, away)}:{max(home, away)}:{day}")
+    fixture = session.get(Fixture, fid)
+    if fixture is None:
+        fixture = Fixture(id=fid)
+        session.add(fixture)
+    fixture.league_id = 0
+    fixture.season = commence.year if commence else 0
+    fixture.kickoff_utc = commence
+    fixture.home_team_id = home_id
+    fixture.away_team_id = away_id
+    fixture.neutral_venue = True
+    fixture.status_short = fixture.status_short or "NS"
+    fixture.source = SOURCE
+    return fid
 
 
 def record_manual_odds(
@@ -170,7 +210,17 @@ def record_manual_odds(
 
     Returns the new OddsSnapshot id. Flagged is_manual=True so the value layer and
     UI can distinguish typed prices from API-sourced ones.
+
+    If `fixture_id` references a fixture that doesn't exist yet, a minimal stub is
+    created so the foreign key holds and the price is queryable/de-viggable.
     """
+    if fixture_id is not None and session.get(Fixture, fixture_id) is None:
+        session.add(
+            Fixture(id=fixture_id, league_id=0, season=0, neutral_venue=True,
+                    status_short="NS", source="manual")
+        )
+        session.flush()
+
     snap = OddsSnapshot(
         fixture_id=fixture_id,
         bookmaker=bookmaker,
