@@ -91,8 +91,13 @@ fractional Kelly**.
   (totals, btts) via **windowed per-event** calls (see `event-odds` /
   `refresh-today`). Free tier ~500/month; `ODDS_API_DAILY_BUDGET` is a local guard.
   Paddy Power player props are NOT carried → entered manually.
-- **FBref/Understat** via `soccerdata` (free, scraped, ~10 req/min, daily). Understat
-  is club-only (no internationals).
+- **FBref** via `soccerdata` (free, scraped, slow). Available leagues: Big-5
+  (combined + individual), Serie A, and internationals (INT-World Cup,
+  INT-European Championship). The free big-5 tables expose goals/shots/SoT/fouls/
+  cards but **not xG** — so xG is **backfilled per player** from a source that has
+  it (StatsBomb, internationals); the scorer model uses realised goals/90 when no
+  xG is available anywhere. National-team players are covered via the international
+  competitions (club leagues beyond big-5 need custom soccerdata config).
 - **StatsBomb** open data (free, no key) — WC2022 player + team rates, calibration.
 
 ## How to run

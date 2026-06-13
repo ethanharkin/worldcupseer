@@ -172,6 +172,22 @@ def player_props(
     player_baselines = compute_player_baselines(all_player_rates, complete=complete)
     player = apply_shrinkage(player, player_baselines, complete=complete)
 
+    # xG backfill: the free FBref club tables don't expose xG/xA, so if the chosen
+    # rate lacks them, take them from another source for the same player that does
+    # (StatsBomb, internationals). Each metric uses its best available source.
+    if (player.xg_per90 is None or player.xa_per90 is None) and pr.name_key:
+        backfill = session.execute(
+            select(PlayerRate).where(
+                PlayerRate.name_key == pr.name_key,
+                PlayerRate.xg_per90.is_not(None),
+            ).order_by(PlayerRate.minutes.desc().nulls_last())
+        ).scalars().first()
+        if backfill:
+            if player.xg_per90 is None:
+                player.xg_per90 = backfill.xg_per90
+            if player.xa_per90 is None:
+                player.xa_per90 = backfill.xa_per90
+
     setup = MatchSetup(
         baselines=baselines,
         expected_minutes=expected_minutes,
@@ -228,15 +244,35 @@ def _pick(props: list, market: str, line=None):
 
 
 def best_player_rate(session: Session, name_key_val: str | None) -> PlayerRate | None:
-    """Best player rate across sources for a name — freshest source, most minutes."""
+    """Best player rate across sources for a name — freshest source, most minutes.
+
+    Exact name_key first, then an all-tokens-contained fuzzy match (squad names from
+    API-Football often differ in word order / extra names from FBref/StatsBomb).
+    """
     if not name_key_val:
         return None
     rows = session.execute(
         select(PlayerRate).where(PlayerRate.name_key == name_key_val)
     ).scalars().all()
     if not rows:
+        tokens = [t for t in name_key_val.split() if len(t) > 1]
+        if not tokens:
+            return None
+        stmt = select(PlayerRate)
+        for t in tokens:
+            stmt = stmt.where(PlayerRate.name_key.like(f"%{t}%"))
+        rows = session.execute(stmt).scalars().all()
+    if not rows:
         return None
-    return max(rows, key=lambda r: (_PLAYER_SOURCE_RANK.get(r.source, 0), r.minutes or 0))
+    # Freshest source, then most minutes, then tightest name (fewest extra tokens).
+    return max(
+        rows,
+        key=lambda r: (
+            _PLAYER_SOURCE_RANK.get(r.source, 0),
+            r.minutes or 0,
+            -len((r.name_key or "").split()),
+        ),
+    )
 
 
 def _merged_opponent_form(
