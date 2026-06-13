@@ -274,6 +274,48 @@ def cmd_calibrate(
             )
 
 
+@app.command("value")
+def cmd_value(
+    player: str = typer.Option(..., help="Player name"),
+    market: str = typer.Option(..., help="e.g. shots / shots_on_target / anytime_goalscorer / player_fouls"),
+    over_odds: float = typer.Option(..., help="Decimal odds for the side the model prices (Over/Yes)"),
+    under_odds: float = typer.Option(None, help="Complement odds (Under/No) to remove the vig"),
+    line: float = typer.Option(None, help="Line (e.g. 1.5 for shots)"),
+    opponent: str = typer.Option(None),
+    minutes: float = typer.Option(90.0),
+    source: str = typer.Option("statsbomb"),
+    competition: str = typer.Option("International - FIFA World Cup"),
+    season: str = typer.Option("2022"),
+) -> None:
+    """Assess value: model probability vs a (de-vigged) bookmaker price."""
+    from app.services.value_service import assess_player_market
+
+    init_db()
+    with session_scope() as session:
+        a = assess_player_market(
+            session, player=player, market=market, over_odds=over_odds,
+            under_odds=under_odds, line=line, opponent=opponent,
+            source=source, competition=competition, season=season,
+            expected_minutes=minutes,
+        )
+    if a is None:
+        typer.echo("No model probability for that player/market (insufficient data?).")
+        raise typer.Exit()
+    flag = "VALUE +EV" if a.is_value else "no value"
+    typer.echo(f"\n{a.selection} — {a.market}" + (f" @{a.line}" if a.line else ""))
+    typer.echo(f"  model      {a.model_probability:.3f}   conf={a.confidence}")
+    typer.echo(f"  PP odds    {a.decimal_odds}  (implied {a.implied_probability:.3f})")
+    if a.devigged:
+        typer.echo(f"  fair (de-vig) {a.fair_probability:.3f}  overround {a.overround:.3f}")
+    else:
+        typer.echo(f"  fair       {a.fair_probability:.3f}  (single-sided, vig NOT removed)")
+    typer.echo(f"  EDGE       {a.edge:+.3f}   EV/unit {a.ev_per_unit:+.3f}   [{flag}]")
+    if a.suggested_stake is not None:
+        typer.echo(f"  stake      {a.suggested_stake:.2f} ({a.kelly_multiplier:g}xKelly of {a.full_kelly_fraction:.3f})")
+    for n in a.notes:
+        typer.echo(f"  note: {n}")
+
+
 @app.command("manual-odds")
 def cmd_manual_odds(
     market: str = typer.Option(...),

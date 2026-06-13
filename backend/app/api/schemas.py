@@ -153,6 +153,27 @@ class DuelOut(BaseModel):
     notes: list[str]
 
 
+class ValueOut(BaseModel):
+    market: str
+    selection: str
+    line: float | None
+    bookmaker: str
+    model_probability: float
+    decimal_odds: float
+    implied_probability: float
+    fair_probability: float
+    devigged: bool
+    overround: float | None
+    edge: float
+    ev_per_unit: float
+    is_value: bool
+    full_kelly_fraction: float
+    kelly_multiplier: float
+    suggested_stake: float | None
+    confidence: str
+    notes: list[str]
+
+
 class IngestionLogOut(BaseModel):
     id: int
     started_at: datetime

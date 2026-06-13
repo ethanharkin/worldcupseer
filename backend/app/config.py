@@ -53,6 +53,11 @@ class Settings(BaseSettings):
         alias="DATABASE_URL",
     )
 
+    # --- Staking (conservative defaults; the tool encourages discipline) ---
+    bankroll: float = Field(default=0.0, alias="BANKROLL")
+    kelly_fraction: float = Field(default=0.25, alias="KELLY_FRACTION")  # quarter-Kelly
+    max_stake: float = Field(default=0.0, alias="MAX_STAKE")  # 0 = no explicit cap
+
     # --- Server ---
     backend_host: str = Field(default="127.0.0.1", alias="BACKEND_HOST")
     backend_port: int = Field(default=8000, alias="BACKEND_PORT")

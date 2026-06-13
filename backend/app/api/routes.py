@@ -334,6 +334,33 @@ def player_prop_board(
     return [_prop_out(r) for r in results]
 
 
+@router.get("/value/player", response_model=sc.ValueOut)
+def player_value(
+    player: str = Query(..., min_length=2),
+    market: str = Query(...),
+    over_odds: float = Query(..., gt=1.0),
+    under_odds: float | None = Query(None, gt=1.0),
+    line: float | None = Query(None),
+    opponent: str | None = Query(None),
+    minutes: float = Query(90.0, ge=1, le=120),
+    source: str = Query("statsbomb"),
+    competition: str = Query("International - FIFA World Cup"),
+    season: str = Query("2022"),
+    session: Session = Depends(get_session),
+) -> sc.ValueOut:
+    """Model probability vs a (de-vigged) bookmaker price → edge / EV / Kelly."""
+    from app.services.value_service import assess_player_market
+
+    a = assess_player_market(
+        session, player=player, market=market, over_odds=over_odds,
+        under_odds=under_odds, line=line, opponent=opponent, source=source,
+        competition=competition, season=season, expected_minutes=minutes,
+    )
+    if a is None:
+        raise HTTPException(404, "no model probability for that player/market (insufficient data?)")
+    return sc.ValueOut(**a.__dict__)
+
+
 @router.get("/duels/statsbomb", response_model=list[sc.DuelOut])
 def statsbomb_duels(
     match_id: int = Query(..., description="StatsBomb match id"),
