@@ -412,6 +412,20 @@ def fixture_value_markets(
     return [sc.ValueOut(**a.__dict__) for a in assess_fixture_markets(session, fixture_id)]
 
 
+@router.get("/fixtures/{fixture_id}/player-board", response_model=sc.PlayerBoardOut | None)
+def fixture_player_board(
+    fixture_id: int, session: Session = Depends(get_session)
+) -> sc.PlayerBoardOut | None:
+    """Per-team player predictions for a fixture: who's likely to score / commit
+    fouls / be carded, ranked and opponent-adjusted. Needs squads + player rates."""
+    from app.services.props_service import fixture_player_props
+
+    board = fixture_player_props(session, fixture_id)
+    if board is None:
+        return None
+    return sc.PlayerBoardOut(**board)
+
+
 @router.get("/fixtures/{fixture_id}/model-board", response_model=sc.ModelBoardOut | None)
 def fixture_model_board_route(
     fixture_id: int, session: Session = Depends(get_session)

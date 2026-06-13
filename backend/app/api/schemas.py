@@ -149,6 +149,28 @@ class DeviggedMarketOut(BaseModel):
     outcomes: list[DeviggedOutcomeOut]
 
 
+class PlayerPropEntry(BaseModel):
+    player: str
+    position: str | None = None
+    probability: float
+    confidence: str
+    line: float | None = None
+
+
+class TeamPlayerBoard(BaseModel):
+    team: str
+    scorers: list[PlayerPropEntry]
+    foulers: list[PlayerPropEntry]
+    cards: list[PlayerPropEntry]
+
+
+class PlayerBoardOut(BaseModel):
+    fixture_id: int
+    source_note: str
+    home: TeamPlayerBoard
+    away: TeamPlayerBoard
+
+
 class ModelProbOut(BaseModel):
     market: str
     selection: str

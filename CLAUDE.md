@@ -114,6 +114,7 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `fixtures [--season --league]` | ingest World Cup fixtures (API-Football) |
 | `team-form [--last N]` | recent form, opponent-adjusted strengths (freshest rates) |
 | `team-stats` | current-season team goals/cards (empty until games are played) |
+| `squads` | ingest each team's squad (players + positions) for the player board |
 | `lineups-upcoming --hours N` | lineups for upcoming games (feeds duels) |
 | `odds` | bulk h2h odds for all games (1 credit) |
 | `event-odds --hours N --markets totals,btts` | richer markets for games in a window |
@@ -131,7 +132,8 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 `/api/status`, `/api/fixtures`, `/api/fixtures/{id}/lineups`,
 `/api/fixtures/{id}/odds/devigged`, `/api/fixtures/{id}/value-markets`
 (auto h2h + BTTS edges), `/api/fixtures/{id}/model-board` (1X2/totals/BTTS model
-+ fair odds), `/api/props/player`, `/api/value/player`, `/api/duels/statsbomb`,
++ fair odds), `/api/fixtures/{id}/player-board` (per-team scorer/foul/card
+predictions, ranked), `/api/props/player`, `/api/value/player`, `/api/duels/statsbomb`,
 `/api/statsbomb/matches`, `/api/rates/search`, `/api/odds/manual`.
 
 ## Current live state & honest caveats

@@ -10,7 +10,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import PlayerRate, TeamRate
+from app.db.models import Fixture, Player, PlayerRate, TeamRate
 from app.models.context import MatchSetup, OpponentForm, PlayerForm
 from app.models.corners import TeamCornerForm, match_corners_prop, team_corners_prop
 from app.models.discipline import player_card_prop, player_fouls_prop
@@ -18,6 +18,7 @@ from app.models.factors import compute_baselines
 from app.models.goals import anytime_assist, anytime_goalscorer
 from app.models.shots import shots_prop, sot_prop
 from app.models.shrinkage import apply_shrinkage, compute_player_baselines
+from app.ingestion.util import name_key
 from app.services.freshness import freshness_for
 
 # Event-complete sources: an unobserved counting stat is a real zero, so rates can
@@ -198,3 +199,65 @@ def team_corner_props(
             baselines, line=9.5,
         ),
     ]
+
+
+def _pick(props: list, market: str, line=None):
+    for p in props:
+        if p.market == market and (line is None or p.line == line):
+            return p
+    return None
+
+
+def fixture_player_props(
+    session: Session,
+    fixture_id: int,
+    *,
+    source: str = "statsbomb",
+    competition: str = "International - FIFA World Cup",
+    season: str = "2022",
+    expected_minutes: float = 90.0,
+) -> dict | None:
+    """For both teams' squads, return players ranked by anytime-scorer, fouls and
+    card probability for this fixture (opponent-adjusted). Players without rate
+    data are omitted (no guessing). Needs squads ingested (cli.py squads)."""
+    fx = session.get(Fixture, fixture_id)
+    if fx is None or fx.home_team is None or fx.away_team is None:
+        return None
+
+    def board_for(team, opponent_name) -> dict:
+        players = session.execute(
+            select(Player).where(Player.team_id == team.id)
+        ).scalars().all()
+        scorers, foulers, cards = [], [], []
+        for pl in players:
+            if not pl.name_key:
+                continue
+            props = player_props(
+                session, player_name_key=pl.name_key, source=source,
+                competition=competition, season=season,
+                opponent_team_key=name_key(opponent_name),
+                expected_minutes=expected_minutes,
+            )
+            if not props:
+                continue
+            ag = _pick(props, "anytime_goalscorer")
+            fl = _pick(props, "player_fouls", 1.5)
+            cd = _pick(props, "player_card")
+            base = {"player": pl.name, "position": pl.position}
+            if ag and not ag.insufficient:
+                scorers.append({**base, "probability": ag.probability, "confidence": ag.confidence})
+            if fl and not fl.insufficient:
+                foulers.append({**base, "line": fl.line, "probability": fl.probability, "confidence": fl.confidence})
+            if cd and not cd.insufficient:
+                cards.append({**base, "probability": cd.probability, "confidence": cd.confidence})
+        scorers.sort(key=lambda x: x["probability"], reverse=True)
+        foulers.sort(key=lambda x: x["probability"], reverse=True)
+        cards.sort(key=lambda x: x["probability"], reverse=True)
+        return {"team": team.name, "scorers": scorers, "foulers": foulers, "cards": cards}
+
+    return {
+        "fixture_id": fixture_id,
+        "source_note": f"player rates: {source} {competition} {season} (matched by name)",
+        "home": board_for(fx.home_team, fx.away_team.name),
+        "away": board_for(fx.away_team, fx.home_team.name),
+    }

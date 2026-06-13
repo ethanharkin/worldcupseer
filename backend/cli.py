@@ -83,6 +83,22 @@ def cmd_team_stats(
     typer.echo(f"Team-rate rows written: {n}")
 
 
+@app.command("squads")
+def cmd_squads(
+    season: int = typer.Option(None),
+    league: int = typer.Option(None),
+) -> None:
+    """Ingest every World Cup team's squad (players + positions) from API-Football.
+
+    Needed for the fixture player board (who'll score / commit fouls). One request
+    per team; squads change rarely, so run occasionally.
+    """
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_squads(session, league_id=league, season=season)
+    typer.echo(f"Squad players written: {n}")
+
+
 @app.command("team-form")
 def cmd_team_form(
     last: int = typer.Option(10, help="Recent matches per team to pull"),

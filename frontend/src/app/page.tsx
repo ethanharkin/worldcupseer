@@ -14,6 +14,7 @@ import { PropBoard } from "@/components/PropBoard";
 import { OddsPanel } from "@/components/OddsPanel";
 import { MarketEdges } from "@/components/MarketEdges";
 import { ModelBoard } from "@/components/ModelBoard";
+import { PlayerBoard } from "@/components/PlayerBoard";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -215,6 +216,11 @@ function FixtureView({ fixture }: { fixture: Fixture }) {
       <div className="mt-8">
         <SectionLabel>Model board — 1X2 · totals · BTTS</SectionLabel>
         <ModelBoard fixtureId={fixture.id} />
+      </div>
+
+      <div className="mt-8">
+        <SectionLabel>Player board — scorers · foulers · cards</SectionLabel>
+        <PlayerBoard fixtureId={fixture.id} />
       </div>
 
       <div className="mt-8">

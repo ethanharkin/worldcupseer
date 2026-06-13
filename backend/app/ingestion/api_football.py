@@ -517,3 +517,68 @@ def _get_or_make_form_rate(session: Session, team_id: int, nkey: str | None,
     session.add(rate)
     session.flush()
     return rate
+
+
+def ingest_squads(
+    session: Session, *, league_id: int | None = None, season: int | None = None
+) -> int:
+    """Ingest each World Cup team's squad (players + positions) so a fixture board
+    can list every candidate. One request per team. Players are upserted into the
+    Player table keyed by API-Football id, with name_key for cross-source joins."""
+    settings = get_settings()
+    league_id = league_id or settings.worldcup_league_id
+    season = season or settings.worldcup_season
+
+    with ingestion_run(session, SOURCE, "squads") as result:
+        if not settings.has_api_football:
+            result.status = "skipped"
+            result.message = "API_FOOTBALL_KEY not set"
+            return 0
+        team_ids = sorted({
+            t for row in session.execute(
+                select(Fixture.home_team_id, Fixture.away_team_id).where(
+                    Fixture.league_id == league_id, Fixture.season == season
+                )
+            ).all() for t in row if t and t > 0
+        })
+        if not team_ids:
+            result.status = "partial"
+            result.message = "no teams — ingest fixtures first"
+            return 0
+
+        written = 0
+        with _client(settings) as client:
+            for tid in team_ids:
+                if remaining(session, SOURCE, settings.api_football_daily_budget) <= 0:
+                    result.status = "partial"
+                    result.message = f"budget reached after {written} players"
+                    break
+                try:
+                    reserve(session, SOURCE, settings.api_football_daily_budget, 1)
+                except BudgetExceeded:
+                    result.status = "partial"
+                    break
+                payload = client.get_json(_path(settings, "/players/squads"),
+                                          params={"team": tid})
+                result.requests_used += 1
+                for block in payload.get("response", []) or []:
+                    for p in block.get("players", []) or []:
+                        pid = p.get("id")
+                        if pid is None:
+                            continue
+                        player = session.get(Player, pid)
+                        if player is None:
+                            player = Player(id=pid)
+                            session.add(player)
+                        player.name = p.get("name") or player.name or f"player-{pid}"
+                        player.name_key = name_key(player.name)
+                        player.position = p.get("position")
+                        player.age = to_int(p.get("age"))
+                        player.photo_url = p.get("photo")
+                        player.team_id = tid
+                        player.source = SOURCE
+                        written += 1
+                session.flush()
+            session.commit()
+        result.rows_written = written
+        return written
