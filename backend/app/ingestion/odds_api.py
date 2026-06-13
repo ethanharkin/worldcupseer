@@ -21,6 +21,7 @@ from app.db.models import Fixture, OddsSnapshot, Team
 from app.ingestion.budget import BudgetExceeded, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
+from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key, to_float
 
 SOURCE = "odds-api"
@@ -142,12 +143,12 @@ def _parse_commence(commence: str | None) -> datetime | None:
 
 
 def _ensure_team(session: Session, name: str | None) -> int | None:
-    """Find an existing team by normalised name, else seed a synthetic one."""
-    nk = name_key(name)
+    """Find an existing team by canonical (alias-resolved) name, else seed one."""
+    nk = canonical_team_key(name)
     if not nk:
         return None
     for t in session.execute(select(Team)).scalars():
-        if name_key(t.name) == nk:
+        if canonical_team_key(t.name) == nk:
             return t.id
     tid = _synth_id(f"team:{nk}")
     if session.get(Team, tid) is None:
@@ -166,15 +167,15 @@ def _ensure_fixture(session: Session, event: dict, sport_key: str) -> int | None
     """
     home_name = event.get("home_team")
     away_name = event.get("away_team")
-    home, away = name_key(home_name), name_key(away_name)
+    home, away = canonical_team_key(home_name), canonical_team_key(away_name)
     if not home or not away:
         return None
     commence = _parse_commence(event.get("commence_time"))
 
     # Try to match an already-ingested fixture (same teams, within a day).
     for fx in session.execute(select(Fixture)).scalars():
-        h = name_key(fx.home_team.name) if fx.home_team else None
-        a = name_key(fx.away_team.name) if fx.away_team else None
+        h = canonical_team_key(fx.home_team.name) if fx.home_team else None
+        a = canonical_team_key(fx.away_team.name) if fx.away_team else None
         if {h, a} == {home, away}:
             if commence and fx.kickoff_utc:
                 # SQLite returns naive datetimes; treat stored kickoff as UTC.

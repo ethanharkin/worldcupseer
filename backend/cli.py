@@ -83,6 +83,27 @@ def cmd_team_stats(
     typer.echo(f"Team-rate rows written: {n}")
 
 
+@app.command("team-form")
+def cmd_team_form(
+    last: int = typer.Option(10, help="Recent matches per team to pull"),
+    halflife: float = typer.Option(365.0, help="Recency half-life in days"),
+    season: int = typer.Option(None),
+    league: int = typer.Option(None),
+) -> None:
+    """Ingest recent form (all competitions) and fit opponent-adjusted strengths.
+
+    One request per team. Captures friendlies, qualifiers, Euros/AFCON/Copa, etc.,
+    weights recent games more, and adjusts for opponent strength. This is the
+    freshest national-team rate source; the value layer prefers it.
+    """
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_team_form(
+            session, league_id=league, season=season, last=last, halflife_days=halflife
+        )
+    typer.echo(f"Form-rate rows written: {n}")
+
+
 @app.command("lineups")
 def cmd_lineups(fixture_id: int) -> None:
     """Ingest lineups for one fixture (1 request)."""

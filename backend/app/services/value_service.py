@@ -7,7 +7,7 @@ report edge / EV / a conservative fractional-Kelly stake.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -20,6 +20,7 @@ from app.models.value import ValueAssessment, assess_value, devig_two_way
 from app.services.freshness import confidence_from_sample
 from app.services.odds_service import devig_fixture
 from app.services.props_service import player_props
+from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key
 
 
@@ -104,25 +105,42 @@ def assess_player_market(
     return assessment
 
 
-def _best_team_rate(session: Session, team_name: str | None) -> TeamRate | None:
-    """The TeamRate for a team with real goal rates, preferring the largest sample.
+# Source preference when a team has rates from several sources. Fresh, opponent-
+# adjusted recent form wins (with enough sample); then current-season tournament
+# stats; then StatsBomb history as a floor.
+_SOURCE_RANK = {"api-football-form": 3, "api-football": 2, "statsbomb": 1}
+_MIN_SAMPLE = 4
 
-    This auto-prefers richer history now (StatsBomb WC2022, ~7 games) and switches
-    to live tournament rates as they accumulate enough matches to overtake.
-    """
-    nk = name_key(team_name)
-    if not nk:
+
+def _best_team_rate(
+    session: Session, team_id: int | None, team_name: str | None
+) -> TeamRate | None:
+    """Best TeamRate (real goal rates) for a team, matched by API-Football id or
+    canonical name, preferring the freshest source that has enough matches."""
+    keys = {canonical_team_key(team_name), name_key(team_name)} - {None}
+    conds = []
+    if team_id is not None:
+        conds.append(TeamRate.team_id == team_id)
+    if keys:
+        conds.append(TeamRate.name_key.in_(keys))
+    if not conds:
         return None
     rows = session.execute(
         select(TeamRate).where(
-            TeamRate.name_key == nk,
+            or_(*conds),
             TeamRate.goals_for_per90.is_not(None),
             TeamRate.goals_against_per90.is_not(None),
         )
     ).scalars().all()
     if not rows:
         return None
-    return max(rows, key=lambda r: r.matches or 0)
+
+    def key(r: TeamRate) -> tuple:
+        enough = (r.matches or 0) >= _MIN_SAMPLE
+        rank = _SOURCE_RANK.get(r.source, 0) if enough else 0
+        return (rank, r.matches or 0)
+
+    return max(rows, key=key)
 
 
 def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAssessment]:
@@ -137,8 +155,8 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
     if fx is None or fx.home_team is None or fx.away_team is None:
         return []
 
-    home = _best_team_rate(session, fx.home_team.name)
-    away = _best_team_rate(session, fx.away_team.name)
+    home = _best_team_rate(session, fx.home_team_id, fx.home_team.name)
+    away = _best_team_rate(session, fx.away_team_id, fx.away_team.name)
     if home is None or away is None:
         return []
 

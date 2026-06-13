@@ -11,20 +11,22 @@ is the authoritative fixture/lineup/venue/referee backbone.
 
 from __future__ import annotations
 
-from datetime import datetime
-
-from sqlalchemy.orm import Session
+import math
+from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.models import Fixture, LineupEntry, Player, Team, TeamRate
 from app.ingestion.budget import BudgetExceeded, remaining, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
+from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key, to_float, to_int
 
 SOURCE = "api-football"
+SOURCE_FORM = "api-football-form"
 _RAPIDAPI_HOST_SUFFIX = "rapidapi.com"
 
 
@@ -325,6 +327,192 @@ def _get_or_make_team_rate(session: Session, team_id: int, nkey: str | None,
     if existing:
         return existing
     rate = TeamRate(team_id=team_id, source=SOURCE, competition="World Cup",
+                    season=season, name_key=nkey)
+    session.add(rate)
+    session.flush()
+    return rate
+
+
+def _recency_weight(date_iso: str | None, now: datetime, halflife_days: float) -> float:
+    """Exponential recency weight: a match `halflife_days` old counts half as much."""
+    dt = _parse_kickoff(date_iso)
+    if dt is None:
+        return 0.5
+    age_days = max(0.0, (now - dt).total_seconds() / 86400.0)
+    return 0.5 ** (age_days / halflife_days)
+
+
+def ingest_team_form(
+    session: Session,
+    *,
+    league_id: int | None = None,
+    season: int | None = None,
+    last: int = 10,
+    halflife_days: float = 365.0,
+    prior: float = 3.0,
+    iterations: int = 60,
+) -> int:
+    """Ingest recent national-team form across ALL competitions and fit an
+    opponent-adjusted attack/defence strength model.
+
+    For each World Cup team we pull its last `last` matches (friendlies, qualifiers,
+    Euros/AFCON/Copa, Nations League — whatever it last played). We pool every match
+    and fit multiplicative attack/defence strengths via recency-weighted iterative
+    Poisson scaling, so a team's rating reflects HOW it scored/conceded AND the
+    strength of the opponents it faced. Sparse teams are shrunk toward average.
+
+    Stored as TeamRate(source 'api-football-form') with per-90 goal rates expressed
+    vs an average opponent, so the match model applies the specific-opponent factor
+    exactly once. One request per team. Goals only (corners/cards aren't in the
+    fixtures feed). Home advantage in the source matches is not modelled (most WC
+    games are neutral) — a noted approximation.
+    """
+    settings = get_settings()
+    league_id = league_id or settings.worldcup_league_id
+    season = season or settings.worldcup_season
+
+    with ingestion_run(session, SOURCE_FORM, "team_form") as result:
+        if not settings.has_api_football:
+            result.status = "skipped"
+            result.message = "API_FOOTBALL_KEY not set"
+            return 0
+
+        wc_ids = sorted({
+            t for row in session.execute(
+                select(Fixture.home_team_id, Fixture.away_team_id).where(
+                    Fixture.league_id == league_id, Fixture.season == season
+                )
+            ).all() for t in row if t and t > 0
+        })
+        if not wc_ids:
+            result.status = "partial"
+            result.message = "no teams — ingest fixtures first"
+            return 0
+
+        now = datetime.now(timezone.utc)
+        pool: dict[int, dict] = {}  # fixture_id -> match
+        names: dict[int, str] = {}
+
+        with _client(settings) as client:
+            for tid in wc_ids:
+                if remaining(session, SOURCE_FORM, settings.api_football_daily_budget) <= 0:
+                    result.status = "partial"
+                    result.message = "daily budget reached"
+                    break
+                try:
+                    reserve(session, SOURCE_FORM, settings.api_football_daily_budget, 1)
+                except BudgetExceeded:
+                    result.status = "partial"
+                    break
+                payload = client.get_json(
+                    _path(settings, "/fixtures"), params={"team": tid, "last": last}
+                )
+                result.requests_used += 1
+                for item in payload.get("response", []) or []:
+                    fx = item.get("fixture", {}) or {}
+                    fid = fx.get("id")
+                    if fid is None or (fx.get("status", {}) or {}).get("short") not in ("FT", "AET", "PEN"):
+                        continue
+                    g = item.get("goals", {}) or {}
+                    gh, ga = g.get("home"), g.get("away")
+                    if gh is None or ga is None:
+                        continue
+                    h = (item.get("teams", {}) or {}).get("home", {}) or {}
+                    a = (item.get("teams", {}) or {}).get("away", {}) or {}
+                    if h.get("id") is None or a.get("id") is None:
+                        continue
+                    pool[fid] = {
+                        "hid": h["id"], "aid": a["id"], "gh": gh, "ga": ga,
+                        "w": _recency_weight(fx.get("date"), now, halflife_days),
+                    }
+                    names[h["id"]] = h.get("name") or names.get(h["id"], str(h["id"]))
+                    names[a["id"]] = a.get("name") or names.get(a["id"], str(a["id"]))
+
+        if not pool:
+            result.status = "partial"
+            result.message = "no finished recent matches returned"
+            return 0
+
+        strengths = _fit_strengths(pool, names, iterations=iterations, prior=prior)
+        mu = strengths["mu"]
+
+        written = 0
+        for tid in wc_ids:
+            s = strengths["teams"].get(tid)
+            if not s:
+                continue
+            rate = _get_or_make_form_rate(session, tid, canonical_team_key(names.get(tid)), str(season))
+            rate.team_name = names.get(tid)
+            rate.matches = s["n"]
+            rate.goals_for_per90 = round(mu * s["attack"], 4)
+            rate.goals_against_per90 = round(mu * s["defence"], 4)
+            written += 1
+        session.commit()
+        result.rows_written = written
+        result.message = (
+            f"{len(pool)} matches pooled; opponent-adjusted, recency-weighted "
+            f"(halflife {halflife_days:.0f}d), shrunk toward mean (prior {prior})"
+        )
+        return written
+
+
+def _fit_strengths(pool: dict, names: dict, *, iterations: int, prior: float) -> dict:
+    """Recency-weighted iterative Poisson attack/defence fit. Returns mu + per-team
+    {attack, defence, n} shrunk toward the mean by sample weight."""
+    teams = set(names)
+    # Per-team weighted scored/conceded + opponent lists.
+    tmatches: dict[int, list[tuple]] = {t: [] for t in teams}
+    tot_goal_w = tot_tm_w = 0.0
+    for m in pool.values():
+        h, a, gh, ga, w = m["hid"], m["aid"], m["gh"], m["ga"], m["w"]
+        tmatches[h].append((a, gh, ga, w))
+        tmatches[a].append((h, ga, gh, w))
+        tot_goal_w += w * (gh + ga)
+        tot_tm_w += w * 2
+    mu = (tot_goal_w / tot_tm_w) if tot_tm_w else 1.2
+
+    attack = {t: 1.0 for t in teams}
+    defence = {t: 1.0 for t in teams}
+    for _ in range(iterations):
+        for t in teams:
+            ms = tmatches[t]
+            num_s = sum(w * sc for (_o, sc, _c, w) in ms)
+            den_s = sum(w * mu * defence[o] for (o, _sc, _c, w) in ms)
+            attack[t] = num_s / den_s if den_s > 0 else 1.0
+            num_c = sum(w * cc for (_o, _sc, cc, w) in ms)
+            den_c = sum(w * mu * attack[o] for (o, _sc, _c, w) in ms)
+            defence[t] = num_c / den_c if den_c > 0 else 1.0
+        for d in (attack, defence):
+            mean = sum(d.values()) / len(d)
+            if mean > 0:
+                for t in teams:
+                    d[t] /= mean
+
+    out = {"mu": round(mu, 4), "teams": {}}
+    for t in teams:
+        n_eff = sum(w for (_o, _sc, _c, w) in tmatches[t])
+        n_raw = len(tmatches[t])
+        out["teams"][t] = {
+            "attack": (attack[t] * n_eff + 1.0 * prior) / (n_eff + prior),
+            "defence": (defence[t] * n_eff + 1.0 * prior) / (n_eff + prior),
+            "n": n_raw,
+        }
+    return out
+
+
+def _get_or_make_form_rate(session: Session, team_id: int, nkey: str | None,
+                           season: str) -> TeamRate:
+    existing = session.execute(
+        select(TeamRate).where(
+            TeamRate.team_id == team_id,
+            TeamRate.source == SOURCE_FORM,
+            TeamRate.competition == "recent",
+            TeamRate.season == season,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        return existing
+    rate = TeamRate(team_id=team_id, source=SOURCE_FORM, competition="recent",
                     season=season, name_key=nkey)
     session.add(rate)
     session.flush()
