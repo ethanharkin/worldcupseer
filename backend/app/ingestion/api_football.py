@@ -40,6 +40,14 @@ def _client(settings: Settings) -> RateLimitedClient:
     return RateLimitedClient(base_url=base_url, headers=headers, min_interval_s=1.0)
 
 
+def _path(settings: Settings, endpoint: str) -> str:
+    """Endpoint path. The RapidAPI host needs a /v3 prefix; the direct api-sports
+    host carries the version in its subdomain (v3.football.api-sports.io), so its
+    paths are bare (/fixtures, not /v3/fixtures)."""
+    prefix = "/v3" if settings.api_football_host.endswith(_RAPIDAPI_HOST_SUFFIX) else ""
+    return f"{prefix}{endpoint}"
+
+
 def _parse_kickoff(iso: str | None) -> datetime | None:
     if not iso:
         return None
@@ -54,12 +62,18 @@ def _upsert_team(session: Session, raw: dict) -> int | None:
     if tid is None:
         return None
     team = session.get(Team, tid)
-    if team is None:
+    is_new = team is None
+    if is_new:
         team = Team(id=tid)
         session.add(team)
     team.name = raw.get("name") or team.name or f"team-{tid}"
     team.logo_url = raw.get("logo")
     team.source = SOURCE
+    if is_new:
+        # Flush (after fields are set) so a repeat reference to the same team in
+        # another fixture finds it — autoflush is off, so get() wouldn't see a
+        # still-pending insert, and we'd add a duplicate primary key.
+        session.flush()
     return tid
 
 
@@ -84,7 +98,8 @@ def ingest_fixtures(session: Session, *, league_id: int | None = None,
 
         with _client(settings) as client:
             payload = client.get_json(
-                "/v3/fixtures", params={"league": league_id, "season": season}
+                _path(settings, "/fixtures"),
+                params={"league": league_id, "season": season},
             )
         result.requests_used = 1
 
@@ -150,7 +165,7 @@ def ingest_lineups(session: Session, fixture_id: int) -> int:
 
         with _client(settings) as client:
             payload = client.get_json(
-                "/v3/fixtures/lineups", params={"fixture": fixture_id}
+                _path(settings, "/fixtures/lineups"), params={"fixture": fixture_id}
             )
         result.requests_used = 1
 

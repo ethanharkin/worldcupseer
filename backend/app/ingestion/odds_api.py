@@ -26,9 +26,10 @@ from app.ingestion.util import name_key, to_float
 SOURCE = "odds-api"
 BASE_URL = "https://api.the-odds-api.com"
 
-# Match-level markets we attempt for Paddy Power. Keys configurable as the API
-# evolves; unknown keys simply return nothing rather than erroring.
-DEFAULT_MATCH_MARKETS = ["totals", "btts", "h2h", "alternate_totals"]
+# Featured match markets supported by the bulk /odds endpoint. Richer markets
+# (btts, corner/card totals, alternates) require the per-event endpoint and a
+# request each, so they are not pulled in the bulk sweep.
+DEFAULT_MATCH_MARKETS = ["h2h", "totals"]
 
 
 def _client() -> RateLimitedClient:
@@ -151,6 +152,9 @@ def _ensure_team(session: Session, name: str | None) -> int | None:
     tid = _synth_id(f"team:{nk}")
     if session.get(Team, tid) is None:
         session.add(Team(id=tid, name=name, national=True, source=SOURCE))
+        # Flush so a repeat team across events is found (autoflush is off, and the
+        # select() above won't return a still-pending insert).
+        session.flush()
     return tid
 
 
@@ -193,6 +197,8 @@ def _ensure_fixture(session: Session, event: dict, sport_key: str) -> int | None
     fixture.neutral_venue = True
     fixture.status_short = fixture.status_short or "NS"
     fixture.source = SOURCE
+    # Flush so odds rows added next can satisfy their fixture_id foreign key.
+    session.flush()
     return fid
 
 

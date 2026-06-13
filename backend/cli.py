@@ -55,11 +55,14 @@ def cmd_status() -> None:
 
 
 @app.command("fixtures")
-def cmd_fixtures() -> None:
+def cmd_fixtures(
+    season: int = typer.Option(None, help="Season start year (free tier: 2022-2024)"),
+    league: int = typer.Option(None, help="League id (World Cup = 1)"),
+) -> None:
     """Ingest the World Cup fixture list from API-Football (1 request)."""
     init_db()
     with session_scope() as session:
-        n = api_football.ingest_fixtures(session)
+        n = api_football.ingest_fixtures(session, league_id=league, season=season)
     typer.echo(f"Fixtures written: {n}")
 
 
