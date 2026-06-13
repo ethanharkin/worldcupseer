@@ -220,6 +220,26 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
                 )
                 results.append(a)
             continue
+        if market.market == "btts":
+            yes_p = btts_yes_prob(lam_home or 0.0, lam_away or 0.0)
+            for o in market.outcomes:
+                sel = o.selection.strip().lower()
+                if sel == "yes":
+                    model_p = yes_p
+                elif sel == "no":
+                    model_p = 1.0 - yes_p
+                else:
+                    continue
+                a = assess_value(
+                    market="btts", selection=o.selection,
+                    model_probability=model_p, decimal_odds=o.price_decimal,
+                    fair_probability=o.fair if market.devigged else None,
+                    overround=market.overround, confidence=confidence,
+                    **_staking_kwargs(),
+                )
+                a.notes.append(rate_note)
+                results.append(a)
+            continue
         if market.market != "totals" or market.line is None:
             continue
         over = next((o for o in market.outcomes if o.selection.lower() == "over"), None)

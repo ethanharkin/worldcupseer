@@ -150,6 +150,23 @@ def cmd_odds() -> None:
     typer.echo(f"Odds rows written: {n} (fixtures seeded from events as needed)")
 
 
+@app.command("event-odds")
+def cmd_event_odds(
+    hours: float = typer.Option(24.0, help="Only fetch games kicking off within N hours"),
+    markets: str = typer.Option("totals,btts", help="Comma-separated markets"),
+) -> None:
+    """Fetch richer markets (totals, BTTS) for games in a time window only.
+
+    Stays inside the daily credit budget: free events list -> per-event odds for
+    just the upcoming games. Cost is roughly (markets x regions) credits per game.
+    """
+    init_db()
+    mlist = [m.strip() for m in markets.split(",") if m.strip()]
+    with session_scope() as session:
+        n = odds_api.ingest_event_odds(session, window_hours=hours, markets=mlist)
+    typer.echo(f"Event-odds rows written: {n}")
+
+
 @app.command("devig")
 def cmd_devig(fixture_id: int) -> None:
     """Show de-vigged fair probabilities for a fixture's stored bookmaker odds."""
