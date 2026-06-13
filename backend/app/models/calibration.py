@@ -149,22 +149,34 @@ def backtest_worldcup(
     *,
     min_minutes_in_match: float = 20.0,
     min_history_minutes: float = 120.0,
+    prior_90s: float = 5.0,
 ) -> dict[str, PropCalibration]:
-    """LOO backtest for anytime-goalscorer and shots-over-1.5. Network-heavy."""
+    """LOO backtest for anytime-goalscorer and shots-over-1.5, raw vs shrunk.
+
+    Reports both the raw base-rate×minutes model and the empirical-Bayes shrunk
+    version, so the effect of shrinkage on calibration is visible and honest.
+    Network-heavy (re-reads every match's events).
+    """
     if not _AVAILABLE:
         raise RuntimeError(f"statsbombpy unavailable: {_IMPORT_ERROR}")
 
     records = _collect(competition_id, season_id)
 
-    anytime_pred: list[float] = []
-    anytime_out: list[int] = []
-    shots_pred: list[float] = []
-    shots_out: list[int] = []
+    # Population per-90 baselines (priors for shrinkage), minutes-weighted.
+    pop_min = sum(r.minutes for recs in records.values() for r in recs)
+    pop_xg = sum(r.xg for recs in records.values() for r in recs)
+    pop_shots = sum(r.shots for recs in records.values() for r in recs)
+    base_xg_rate = pop_xg / pop_min * 90.0 if pop_min else 0.0
+    base_shot_rate = pop_shots / pop_min * 90.0 if pop_min else 0.0
+
+    preds: dict[str, list[float]] = {k: [] for k in
+        ("anytime_raw", "anytime_shrunk", "shots_raw", "shots_shrunk")}
+    outs: dict[str, list[int]] = {k: [] for k in
+        ("anytime_raw", "anytime_shrunk", "shots_raw", "shots_shrunk")}
 
     for _pk, recs in records.items():
         tot_min = sum(r.minutes for r in recs)
         tot_shots = sum(r.shots for r in recs)
-        tot_goals = sum(r.goals for r in recs)  # noqa: F841 (kept for clarity/extension)
         tot_xg = sum(r.xg for r in recs)
         for r in recs:
             if r.minutes < min_minutes_in_match:
@@ -172,23 +184,38 @@ def backtest_worldcup(
             other_min = tot_min - r.minutes
             if other_min < min_history_minutes:
                 continue
-            # Leave-one-out rates from the player's OTHER matches.
-            xg_rate = (tot_xg - r.xg) / other_min * 90.0
-            shot_rate = (tot_shots - r.shots) / other_min * 90.0
+            other_90 = other_min / 90.0
+            xg_other = tot_xg - r.xg
+            shots_other = tot_shots - r.shots
 
-            lam_g = xg_rate * r.minutes / 90.0
-            anytime_pred.append(poisson_at_least_one(lam_g))
-            anytime_out.append(1 if r.goals >= 1 else 0)
+            # Raw LOO rates.
+            xg_rate = xg_other / other_min * 90.0
+            shot_rate = shots_other / other_min * 90.0
+            # Shrunk LOO rates (Gamma-Poisson posterior mean).
+            xg_rate_s = (base_xg_rate * prior_90s + xg_other) / (prior_90s + other_90)
+            shot_rate_s = (base_shot_rate * prior_90s + shots_other) / (prior_90s + other_90)
 
-            lam_s = shot_rate * r.minutes / 90.0
-            shots_pred.append(poisson_over(1.5, lam_s))
-            shots_out.append(1 if r.shots >= 2 else 0)
+            g_out = 1 if r.goals >= 1 else 0
+            s_out = 1 if r.shots >= 2 else 0
+            mscale = r.minutes / 90.0
 
-    note = (
-        f"LOO, base rate × minutes spine only (no opponent/venue factors); "
-        f"min {min_minutes_in_match:.0f} min played & {min_history_minutes:.0f} min history"
+            preds["anytime_raw"].append(poisson_at_least_one(xg_rate * mscale))
+            preds["anytime_shrunk"].append(poisson_at_least_one(xg_rate_s * mscale))
+            preds["shots_raw"].append(poisson_over(1.5, shot_rate * mscale))
+            preds["shots_shrunk"].append(poisson_over(1.5, shot_rate_s * mscale))
+            for k in ("anytime_raw", "anytime_shrunk"):
+                outs[k].append(g_out)
+            for k in ("shots_raw", "shots_shrunk"):
+                outs[k].append(s_out)
+
+    note_raw = (
+        f"LOO raw, base rate × minutes (no opponent/venue); "
+        f"min {min_minutes_in_match:.0f} min & {min_history_minutes:.0f} min history"
     )
+    note_shr = note_raw.replace("LOO raw", f"LOO shrunk (prior={prior_90s:.0f} matches)")
     return {
-        "anytime_goalscorer": _metrics("anytime_goalscorer", anytime_pred, anytime_out, note),
-        "shots_over_1.5": _metrics("shots_over_1.5", shots_pred, shots_out, note),
+        "anytime_goalscorer (raw)": _metrics("anytime_goalscorer", preds["anytime_raw"], outs["anytime_raw"], note_raw),
+        "anytime_goalscorer (shrunk)": _metrics("anytime_goalscorer", preds["anytime_shrunk"], outs["anytime_shrunk"], note_shr),
+        "shots_over_1.5 (raw)": _metrics("shots_over_1.5", preds["shots_raw"], outs["shots_raw"], note_raw),
+        "shots_over_1.5 (shrunk)": _metrics("shots_over_1.5", preds["shots_shrunk"], outs["shots_shrunk"], note_shr),
     }

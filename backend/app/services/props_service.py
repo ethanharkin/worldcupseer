@@ -17,7 +17,12 @@ from app.models.discipline import player_card_prop, player_fouls_prop
 from app.models.factors import compute_baselines
 from app.models.goals import anytime_assist, anytime_goalscorer
 from app.models.shots import shots_prop, sot_prop
+from app.models.shrinkage import apply_shrinkage, compute_player_baselines
 from app.services.freshness import freshness_for
+
+# Event-complete sources: an unobserved counting stat is a real zero, so rates can
+# be shrunk toward the population baseline rather than dropped as "insufficient".
+_COMPLETE_SOURCES = {"statsbomb"}
 
 
 def _player_form(r: PlayerRate) -> PlayerForm:
@@ -131,6 +136,21 @@ def player_props(
 
     baselines = compute_baselines(_team_rates(session, source, competition, season))
     player = _player_form(pr)
+
+    # Shrink small-sample rates toward the population baseline (empirical Bayes).
+    complete = source in _COMPLETE_SOURCES
+    all_player_rates = list(
+        session.execute(
+            select(PlayerRate).where(
+                PlayerRate.source == source,
+                PlayerRate.competition == competition,
+                PlayerRate.season == season,
+            )
+        ).scalars()
+    )
+    player_baselines = compute_player_baselines(all_player_rates, complete=complete)
+    player = apply_shrinkage(player, player_baselines, complete=complete)
+
     opp = _opponent_form(opp_rate)
     setup = MatchSetup(
         baselines=baselines,
