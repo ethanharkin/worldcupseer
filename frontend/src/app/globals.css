@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: #0b1410;
+  color: #e8efea;
+}
+
+body {
+  font-feature-settings: "tnum" 1; /* tabular numerals so columns align */
+}
+
+/* Hairline rules over heavy borders. */
+.rule {
+  border-color: #3a4a42;
+}
+
+/* Quiet row hover for the terminal feel. */
+.row-hover:hover {
+  background-color: rgba(58, 74, 66, 0.18);
+}
+
+/* Visible keyboard focus on the dark palette. */
+:focus-visible {
+  outline: 2px solid #e8b23a;
+  outline-offset: 2px;
+}
+
+/* Edge meter fill animation, respecting reduced motion. */
+@keyframes fillBar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.edge-fill {
+  transform-origin: left;
+  animation: fillBar 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge-fill {
+    animation: none;
+  }
+}

@@ -1,0 +1,33 @@
+# Pins use floors (>=) for packages that need to resolve to a build compatible
+# with the local Python (this machine runs 3.14). Exact pins are avoided for the
+# scientific/scraper stack so pip can pick versions that ship matching wheels.
+
+# Web framework
+fastapi>=0.115
+uvicorn[standard]>=0.34
+
+# Config / validation
+pydantic>=2.10
+pydantic-settings>=2.7
+python-dotenv>=1.0
+
+# DB
+SQLAlchemy>=2.0.36
+
+# HTTP + resilience
+httpx>=0.28
+tenacity>=9.0
+
+# Data sources (FBref / Understat / StatsBomb)
+soccerdata>=1.8
+statsbombpy>=1.14
+pandas>=2.2
+
+# LLM (used in later phases — language only)
+anthropic>=0.42
+
+# CLI
+typer>=0.15
+
+# Dev / test
+pytest>=8.3

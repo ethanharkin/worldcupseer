@@ -1,0 +1,186 @@
+"""The Odds API ingestion (match markets only) + manual odds entry.
+
+Per the Phase 1 decision: soccer *player props* on The Odds API are US-book-centric
+and do not reliably carry Paddy Power, so we only auto-ingest *match markets*
+(totals, BTTS, and corner/card totals where covered) for Paddy Power. Player-prop
+prices are entered manually via `record_manual_odds()` and flagged is_manual=True.
+
+Free tier = 25 requests/day; every request is budget-guarded.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.db.models import Fixture, OddsSnapshot
+from app.ingestion.budget import BudgetExceeded, reserve
+from app.ingestion.http_client import RateLimitedClient
+from app.ingestion.logging import ingestion_run
+from app.ingestion.util import name_key, to_float
+
+SOURCE = "odds-api"
+BASE_URL = "https://api.the-odds-api.com"
+
+# Match-level markets we attempt for Paddy Power. Keys configurable as the API
+# evolves; unknown keys simply return nothing rather than erroring.
+DEFAULT_MATCH_MARKETS = ["totals", "btts", "h2h", "alternate_totals"]
+
+
+def _client() -> RateLimitedClient:
+    return RateLimitedClient(base_url=BASE_URL, min_interval_s=1.0)
+
+
+def find_worldcup_sport_key(session: Session) -> str | None:
+    """Look up the active World Cup sport key (e.g. 'soccer_fifa_world_cup')."""
+    settings = get_settings()
+    with ingestion_run(session, SOURCE, "sports") as result:
+        if not settings.has_odds_api:
+            result.status = "skipped"
+            result.message = "ODDS_API_KEY not set"
+            return None
+        try:
+            reserve(session, SOURCE, settings.odds_api_daily_budget, 1)
+        except BudgetExceeded as exc:
+            result.status = "skipped"
+            result.message = str(exc)
+            return None
+        with _client() as client:
+            sports = client.get_json(
+                "/v4/sports", params={"apiKey": settings.odds_api_key}
+            )
+        result.requests_used = 1
+        for s in sports:
+            key = s.get("key", "")
+            if "world_cup" in key and key.startswith("soccer"):
+                result.message = f"found {key}"
+                return key
+        result.status = "partial"
+        result.message = "no soccer world cup sport key active yet"
+        return None
+
+
+def ingest_match_odds(
+    session: Session, sport_key: str, markets: list[str] | None = None
+) -> int:
+    """Pull match-market odds for the given sport key (1 request). Returns rows."""
+    settings = get_settings()
+    markets = markets or DEFAULT_MATCH_MARKETS
+    with ingestion_run(session, SOURCE, f"odds:{sport_key}") as result:
+        if not settings.has_odds_api:
+            result.status = "skipped"
+            result.message = "ODDS_API_KEY not set"
+            return 0
+        try:
+            reserve(session, SOURCE, settings.odds_api_daily_budget, 1)
+        except BudgetExceeded as exc:
+            result.status = "skipped"
+            result.message = str(exc)
+            return 0
+
+        params = {
+            "apiKey": settings.odds_api_key,
+            "regions": settings.odds_api_regions,
+            "markets": ",".join(markets),
+            "oddsFormat": "decimal",
+            "bookmakers": ",".join(settings.odds_bookmaker_list),
+        }
+        with _client() as client:
+            events = client.get_json(f"/v4/sports/{sport_key}/odds", params=params)
+        result.requests_used = 1
+
+        written = 0
+        for event in events:
+            fixture_id = _match_fixture(session, event)
+            for bk in event.get("bookmakers", []) or []:
+                book = bk.get("key", "unknown")
+                for market in bk.get("markets", []) or []:
+                    mkey = market.get("key", "")
+                    for outcome in market.get("outcomes", []) or []:
+                        price = to_float(outcome.get("price"))
+                        if price is None:
+                            continue
+                        session.add(
+                            OddsSnapshot(
+                                fixture_id=fixture_id,
+                                bookmaker=book,
+                                market=mkey,
+                                selection=str(outcome.get("name", "")),
+                                line=to_float(outcome.get("point")),
+                                price_decimal=price,
+                                is_manual=False,
+                                source=SOURCE,
+                            )
+                        )
+                        written += 1
+        session.commit()
+        result.rows_written = written
+        if not events:
+            result.status = "partial"
+            result.message = "no events returned (no markets open yet?)"
+        return written
+
+
+def _match_fixture(session: Session, event: dict) -> int | None:
+    """Match an Odds API event to a stored fixture by team name + date.
+
+    Returns None if no confident match — odds are still stored (with the teams in
+    the selection text via caller context), never dropped, but unlinked rows are
+    surfaced as a gap rather than guessed onto the wrong fixture.
+    """
+    home = name_key(event.get("home_team"))
+    away = name_key(event.get("away_team"))
+    commence = event.get("commence_time")
+    if not home or not away:
+        return None
+
+    candidates = session.execute(select(Fixture)).scalars().all()
+    for fx in candidates:
+        h = name_key(fx.home_team.name) if fx.home_team else None
+        a = name_key(fx.away_team.name) if fx.away_team else None
+        if {h, a} == {home, away}:
+            # If we have kickoff + commence, require same calendar day for safety.
+            if commence and fx.kickoff_utc:
+                try:
+                    from datetime import datetime
+
+                    ct = datetime.fromisoformat(commence.replace("Z", "+00:00"))
+                    if abs((ct - fx.kickoff_utc)) > timedelta(days=1):
+                        continue
+                except ValueError:
+                    pass
+            return fx.id
+    return None
+
+
+def record_manual_odds(
+    session: Session,
+    *,
+    fixture_id: int | None,
+    market: str,
+    selection: str,
+    price_decimal: float,
+    line: float | None = None,
+    bookmaker: str = "paddypower",
+) -> int:
+    """Record a hand-entered bookmaker price (e.g. a Paddy Power player prop).
+
+    Returns the new OddsSnapshot id. Flagged is_manual=True so the value layer and
+    UI can distinguish typed prices from API-sourced ones.
+    """
+    snap = OddsSnapshot(
+        fixture_id=fixture_id,
+        bookmaker=bookmaker,
+        market=market,
+        selection=selection,
+        line=line,
+        price_decimal=price_decimal,
+        is_manual=True,
+        source="manual",
+    )
+    session.add(snap)
+    session.commit()
+    return snap.id

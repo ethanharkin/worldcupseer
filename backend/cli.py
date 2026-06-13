@@ -1,0 +1,243 @@
+"""worldcupseer ingestion CLI.
+
+Examples (run from backend/ with the venv active):
+    python cli.py init-db
+    python cli.py status
+    python cli.py fixtures                       # World Cup fixtures (API-Football)
+    python cli.py lineups 1234567                # one fixture's lineups
+    python cli.py lineups-upcoming --hours 72    # lineups for fixtures kicking off soon
+    python cli.py odds                           # match-market odds (The Odds API)
+    python cli.py fbref-players --leagues "ENG-Premier League" --seasons 2425
+    python cli.py fbref-teams   --leagues "ENG-Premier League" --seasons 2425
+    python cli.py statsbomb-list                 # World Cups in StatsBomb open data
+    python cli.py statsbomb-ingest 43 3          # competition_id season_id (free, no key)
+    python cli.py manual-odds --market anytime_goalscorer --selection "Mbappe" --price 2.5
+
+StatsBomb open data needs no API key, so `statsbomb-list` / `statsbomb-ingest`
+prove the full ingest -> normalise -> store pipeline with real data immediately.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import typer
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.db.database import init_db, session_scope
+from app.db.models import Fixture
+from app.ingestion import api_football, odds_api, soccerdata_source, statsbomb_source
+
+app = typer.Typer(add_completion=False, help="worldcupseer data ingestion CLI")
+
+
+@app.command("init-db")
+def cmd_init_db() -> None:
+    """Create the SQLite schema."""
+    init_db()
+    typer.echo("Schema created / verified.")
+
+
+@app.command("status")
+def cmd_status() -> None:
+    """Show which sources are configured."""
+    s = get_settings()
+    typer.echo(f"DB:            {s.database_url}")
+    typer.echo(f"API-Football:  {'configured' if s.has_api_football else 'NO KEY'} "
+               f"(budget {s.api_football_daily_budget}/day)")
+    typer.echo(f"Odds API:      {'configured' if s.has_odds_api else 'NO KEY'} "
+               f"(budget {s.odds_api_daily_budget}/day, books={s.odds_bookmaker_list})")
+    typer.echo(f"Anthropic:     {'configured' if s.has_anthropic else 'NO KEY'} "
+               f"(model {s.anthropic_model})")
+    typer.echo(f"soccerdata:    {'available' if soccerdata_source.available() else 'UNAVAILABLE'}")
+    typer.echo(f"statsbombpy:   {'available' if statsbomb_source.available() else 'UNAVAILABLE'}")
+
+
+@app.command("fixtures")
+def cmd_fixtures() -> None:
+    """Ingest the World Cup fixture list from API-Football (1 request)."""
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_fixtures(session)
+    typer.echo(f"Fixtures written: {n}")
+
+
+@app.command("lineups")
+def cmd_lineups(fixture_id: int) -> None:
+    """Ingest lineups for one fixture (1 request)."""
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_lineups(session, fixture_id)
+    typer.echo(f"Lineup rows written: {n}")
+
+
+@app.command("lineups-upcoming")
+def cmd_lineups_upcoming(hours: int = typer.Option(72, help="Look-ahead window")) -> None:
+    """Ingest lineups for fixtures kicking off within the next N hours."""
+    init_db()
+    now = datetime.now(timezone.utc)
+    horizon = now + timedelta(hours=hours)
+    with session_scope() as session:
+        fixtures = session.execute(
+            select(Fixture).where(
+                Fixture.kickoff_utc.is_not(None),
+                Fixture.kickoff_utc >= now,
+                Fixture.kickoff_utc <= horizon,
+            )
+        ).scalars().all()
+        if not fixtures:
+            typer.echo("No upcoming fixtures in window (ingest fixtures first?).")
+            raise typer.Exit()
+        total = 0
+        for fx in fixtures:
+            total += api_football.ingest_lineups(session, fx.id)
+    typer.echo(f"Processed {len(fixtures)} fixtures, {total} lineup rows.")
+
+
+@app.command("odds")
+def cmd_odds() -> None:
+    """Find the World Cup sport key and ingest match-market odds."""
+    init_db()
+    with session_scope() as session:
+        key = odds_api.find_worldcup_sport_key(session)
+        if not key:
+            typer.echo("No World Cup sport key active yet (or no Odds API key).")
+            raise typer.Exit()
+        typer.echo(f"Sport key: {key}")
+        n = odds_api.ingest_match_odds(session, key)
+    typer.echo(f"Odds rows written: {n}")
+
+
+@app.command("fbref-players")
+def cmd_fbref_players(
+    leagues: str = typer.Option(..., help='e.g. "ENG-Premier League"'),
+    seasons: str = typer.Option(..., help='e.g. 2425 or "2024-2025"'),
+) -> None:
+    """Ingest FBref player season rates."""
+    init_db()
+    with session_scope() as session:
+        n = soccerdata_source.ingest_fbref_player_rates(session, leagues, seasons)
+    typer.echo(f"Player rate rows written: {n}")
+
+
+@app.command("fbref-teams")
+def cmd_fbref_teams(
+    leagues: str = typer.Option(..., help='e.g. "ENG-Premier League"'),
+    seasons: str = typer.Option(..., help='e.g. 2425'),
+) -> None:
+    """Ingest FBref team season rates."""
+    init_db()
+    with session_scope() as session:
+        n = soccerdata_source.ingest_fbref_team_rates(session, leagues, seasons)
+    typer.echo(f"Team rate rows written: {n}")
+
+
+@app.command("statsbomb-list")
+def cmd_statsbomb_list() -> None:
+    """List World Cup competitions available in StatsBomb open data."""
+    if not statsbomb_source.available():
+        typer.echo("statsbombpy not available.")
+        raise typer.Exit()
+    for wc in statsbomb_source.list_worldcups():
+        typer.echo(
+            f"competition_id={wc['competition_id']} season_id={wc['season_id']} "
+            f"-> {wc['competition_name']} {wc['season_name']}"
+        )
+
+
+@app.command("statsbomb-ingest")
+def cmd_statsbomb_ingest(competition_id: int, season_id: int) -> None:
+    """Aggregate one World Cup edition from StatsBomb open data (no API key)."""
+    init_db()
+    with session_scope() as session:
+        n = statsbomb_source.ingest_worldcup_aggregates(session, competition_id, season_id)
+    typer.echo(f"Calibration rate rows written: {n}")
+
+
+@app.command("props")
+def cmd_props(
+    player: str = typer.Option(..., help="Player name (fuzzy via name_key)"),
+    opponent: str = typer.Option(None, help="Opponent team name"),
+    source: str = typer.Option("statsbomb"),
+    competition: str = typer.Option("International - FIFA World Cup"),
+    season: str = typer.Option("2022"),
+    minutes: float = typer.Option(90.0, help="Expected minutes"),
+) -> None:
+    """Run all player prop models for one player (inspect the chain on real data)."""
+    from app.ingestion.util import name_key
+    from app.services.props_service import player_props
+
+    init_db()
+    with session_scope() as session:
+        results = player_props(
+            session,
+            player_name_key=name_key(player),
+            source=source,
+            competition=competition,
+            season=season,
+            opponent_team_key=name_key(opponent) if opponent else None,
+            expected_minutes=minutes,
+        )
+    if not results:
+        typer.echo("No rates found for that player/source/competition/season.")
+        raise typer.Exit()
+    for r in results:
+        if r.insufficient:
+            typer.echo(f"{r.market:20} {r.selection[:20]:20} INSUFFICIENT: {r.notes[0]}")
+        else:
+            line = f"@{r.line}" if r.line is not None else ""
+            typer.echo(
+                f"{r.market:20} {r.selection[:20]:20} {line:6} "
+                f"P={r.probability:.3f} E[x]={r.expected:.2f} conf={r.confidence}"
+            )
+
+
+@app.command("calibrate")
+def cmd_calibrate(
+    competition_id: int = typer.Argument(43),
+    season_id: int = typer.Argument(106),
+) -> None:
+    """LOO backtest of the models against a World Cup; prints an honest report."""
+    from app.models.calibration import backtest_worldcup
+
+    report = backtest_worldcup(competition_id, season_id)
+    for prop, cal in report.items():
+        typer.echo(f"\n=== {prop} ===")
+        if cal.n == 0:
+            typer.echo(f"  {cal.note}")
+            continue
+        typer.echo(
+            f"  n={cal.n}  base_rate={cal.base_rate}  mean_pred={cal.mean_pred}  "
+            f"Brier={cal.brier}  LogLoss={cal.log_loss}"
+        )
+        typer.echo(f"  {cal.note}")
+        typer.echo("  calibration (pred bucket -> observed):")
+        for b in cal.buckets:
+            typer.echo(
+                f"    {b['range']}  n={b['n']:4}  mean_pred={b['mean_pred']:.3f}  "
+                f"observed={b['observed']:.3f}"
+            )
+
+
+@app.command("manual-odds")
+def cmd_manual_odds(
+    market: str = typer.Option(...),
+    selection: str = typer.Option(...),
+    price: float = typer.Option(..., help="Decimal odds"),
+    fixture_id: int = typer.Option(None),
+    line: float = typer.Option(None),
+    bookmaker: str = typer.Option("paddypower"),
+) -> None:
+    """Record a hand-entered bookmaker price (e.g. a Paddy Power player prop)."""
+    init_db()
+    with session_scope() as session:
+        new_id = odds_api.record_manual_odds(
+            session, fixture_id=fixture_id, market=market, selection=selection,
+            price_decimal=price, line=line, bookmaker=bookmaker,
+        )
+    typer.echo(f"Recorded manual odds id={new_id}")
+
+
+if __name__ == "__main__":
+    app()

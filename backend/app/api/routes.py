@@ -1,0 +1,356 @@
+"""REST endpoints exposing fixtures, lineups, rates, odds — all with freshness.
+
+Phase 1 surface. Modelling/value/LLM endpoints arrive in later phases. Every
+data row is returned with a freshness stamp; rate rows also carry a confidence
+band so the frontend never shows a bare number without context.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app import __version__
+from app.config import get_settings
+from app.db.database import get_session
+from app.db.models import (
+    Fixture,
+    IngestionLog,
+    LineupEntry,
+    OddsSnapshot,
+    PlayerRate,
+    Team,
+)
+from app.api import schemas as sc
+from app.ingestion.budget import used_today
+from app.ingestion.odds_api import record_manual_odds
+from app.services.freshness import confidence_from_sample, freshness_for
+
+router = APIRouter()
+
+
+def _fresh(dt) -> sc.FreshnessOut:
+    f = freshness_for(dt)
+    return sc.FreshnessOut(
+        fetched_at=f.fetched_at, age_seconds=f.age_seconds,
+        label=f.label, is_stale=f.is_stale,
+    )
+
+
+def _team_out(team: Team | None) -> sc.TeamOut | None:
+    if team is None:
+        return None
+    return sc.TeamOut(
+        id=team.id, name=team.name, country=team.country, logo_url=team.logo_url
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@router.get("/status", response_model=sc.StatusOut)
+def status(session: Session = Depends(get_session)) -> sc.StatusOut:
+    settings = get_settings()
+
+    def last_log(source: str):
+        return session.execute(
+            select(IngestionLog)
+            .where(IngestionLog.source == source)
+            .order_by(IngestionLog.started_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+
+    sources: list[sc.SourceHealthOut] = []
+    spec = [
+        ("api-football", Fixture, settings.api_football_daily_budget, settings.has_api_football),
+        ("odds-api", OddsSnapshot, settings.odds_api_daily_budget, settings.has_odds_api),
+        ("fbref", PlayerRate, None, True),
+        ("statsbomb", PlayerRate, None, True),
+    ]
+    for name, model, budget, has_key in spec:
+        lg = last_log(name)
+        if model is PlayerRate:
+            rows = session.execute(
+                select(func.count()).select_from(PlayerRate).where(PlayerRate.source == name)
+            ).scalar_one()
+        else:
+            rows = session.execute(select(func.count()).select_from(model)).scalar_one()
+        sources.append(
+            sc.SourceHealthOut(
+                source=name,
+                last_run=lg.started_at if lg else None,
+                last_status=lg.status if lg else None,
+                rows_total=int(rows),
+                requests_today=used_today(session, name),
+                daily_budget=budget,
+                key_configured=has_key,
+            )
+        )
+
+    return sc.StatusOut(
+        app="worldcupseer",
+        version=__version__,
+        database=settings.database_url,
+        sources=sources,
+    )
+
+
+@router.get("/fixtures", response_model=list[sc.FixtureOut])
+def list_fixtures(
+    session: Session = Depends(get_session),
+    upcoming_only: bool = Query(False, description="Only fixtures not yet finished"),
+    limit: int = Query(200, ge=1, le=500),
+) -> list[sc.FixtureOut]:
+    stmt = select(Fixture).order_by(Fixture.kickoff_utc.asc().nulls_last()).limit(limit)
+    if upcoming_only:
+        stmt = (
+            select(Fixture)
+            .where(Fixture.status_short.notin_(["FT", "AET", "PEN"]))
+            .order_by(Fixture.kickoff_utc.asc().nulls_last())
+            .limit(limit)
+        )
+    fixtures = session.execute(stmt).scalars().all()
+    return [
+        sc.FixtureOut(
+            id=fx.id,
+            round=fx.round,
+            stage=fx.stage,
+            kickoff_utc=fx.kickoff_utc,
+            status_short=fx.status_short,
+            venue_name=fx.venue_name,
+            venue_city=fx.venue_city,
+            neutral_venue=fx.neutral_venue,
+            referee=fx.referee,
+            home_team=_team_out(fx.home_team),
+            away_team=_team_out(fx.away_team),
+            home_goals=fx.home_goals,
+            away_goals=fx.away_goals,
+            freshness=_fresh(fx.fetched_at),
+        )
+        for fx in fixtures
+    ]
+
+
+@router.get("/fixtures/{fixture_id}/lineups", response_model=sc.FixtureLineupsOut)
+def fixture_lineups(
+    fixture_id: int, session: Session = Depends(get_session)
+) -> sc.FixtureLineupsOut:
+    fixture = session.get(Fixture, fixture_id)
+    if fixture is None:
+        raise HTTPException(404, "fixture not found")
+
+    entries = (
+        session.execute(
+            select(LineupEntry).where(LineupEntry.fixture_id == fixture_id)
+        )
+        .scalars()
+        .all()
+    )
+
+    def build(team_id: int | None) -> sc.LineupTeamOut | None:
+        if team_id is None:
+            return None
+        team_entries = [e for e in entries if e.team_id == team_id]
+        if not team_entries:
+            return None
+        players = [
+            sc.LineupPlayerOut(
+                player_id=e.player_id,
+                player_name=e.player_name,
+                is_starter=e.is_starter,
+                position=e.position,
+                grid=e.grid,
+                shirt_number=e.shirt_number,
+            )
+            for e in team_entries
+        ]
+        return sc.LineupTeamOut(
+            team=_team_out(session.get(Team, team_id)),
+            formation=next((e.formation for e in team_entries if e.formation), None),
+            is_confirmed=any(e.is_confirmed for e in team_entries),
+            players=players,
+        )
+
+    latest = max((e.fetched_at for e in entries), default=fixture.fetched_at)
+    return sc.FixtureLineupsOut(
+        fixture_id=fixture_id,
+        home=build(fixture.home_team_id),
+        away=build(fixture.away_team_id),
+        freshness=_fresh(latest),
+    )
+
+
+@router.get("/players/{player_id}/rates", response_model=list[sc.PlayerRateOut])
+def player_rates(
+    player_id: int, session: Session = Depends(get_session)
+) -> list[sc.PlayerRateOut]:
+    rates = (
+        session.execute(select(PlayerRate).where(PlayerRate.player_id == player_id))
+        .scalars()
+        .all()
+    )
+    return [_rate_out(r) for r in rates]
+
+
+@router.get("/rates/search", response_model=list[sc.PlayerRateOut])
+def search_rates(
+    q: str = Query(..., min_length=2, description="Player name fragment"),
+    session: Session = Depends(get_session),
+    limit: int = Query(50, ge=1, le=200),
+) -> list[sc.PlayerRateOut]:
+    like = f"%{q.lower()}%"
+    rates = (
+        session.execute(
+            select(PlayerRate)
+            .where(func.lower(PlayerRate.player_name).like(like))
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+    return [_rate_out(r) for r in rates]
+
+
+def _rate_out(r: PlayerRate) -> sc.PlayerRateOut:
+    f = freshness_for(r.fetched_at, stale_after_s=86400 * 2)
+    conf = confidence_from_sample(r.matches, r.minutes, stale=f.is_stale)
+    return sc.PlayerRateOut(
+        player_name=r.player_name,
+        team_name=r.team_name,
+        source=r.source,
+        competition=r.competition,
+        season=r.season,
+        matches=r.matches,
+        minutes=r.minutes,
+        goals_per90=r.goals_per90,
+        assists_per90=r.assists_per90,
+        xg_per90=r.xg_per90,
+        xa_per90=r.xa_per90,
+        shots_per90=r.shots_per90,
+        sot_per90=r.sot_per90,
+        key_passes_per90=r.key_passes_per90,
+        fouls_committed_per90=r.fouls_committed_per90,
+        fouls_drawn_per90=r.fouls_drawn_per90,
+        yellow_per90=r.yellow_per90,
+        red_per90=r.red_per90,
+        sot_conversion=r.sot_conversion,
+        confidence=conf,
+        freshness=sc.FreshnessOut(
+            fetched_at=f.fetched_at, age_seconds=f.age_seconds,
+            label=f.label, is_stale=f.is_stale,
+        ),
+    )
+
+
+@router.get("/fixtures/{fixture_id}/odds", response_model=list[sc.OddsOut])
+def fixture_odds(
+    fixture_id: int, session: Session = Depends(get_session)
+) -> list[sc.OddsOut]:
+    snaps = (
+        session.execute(
+            select(OddsSnapshot)
+            .where(OddsSnapshot.fixture_id == fixture_id)
+            .order_by(OddsSnapshot.fetched_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        sc.OddsOut(
+            id=s.id, fixture_id=s.fixture_id, bookmaker=s.bookmaker, market=s.market,
+            selection=s.selection, line=s.line, price_decimal=s.price_decimal,
+            is_manual=s.is_manual, freshness=_fresh(s.fetched_at),
+        )
+        for s in snaps
+    ]
+
+
+@router.post("/odds/manual", response_model=sc.OddsOut)
+def add_manual_odds(
+    payload: sc.ManualOddsIn, session: Session = Depends(get_session)
+) -> sc.OddsOut:
+    """Record a hand-entered Paddy Power price (for props the API doesn't carry)."""
+    new_id = record_manual_odds(
+        session,
+        fixture_id=payload.fixture_id,
+        market=payload.market,
+        selection=payload.selection,
+        price_decimal=payload.price_decimal,
+        line=payload.line,
+        bookmaker=payload.bookmaker,
+    )
+    s = session.get(OddsSnapshot, new_id)
+    return sc.OddsOut(
+        id=s.id, fixture_id=s.fixture_id, bookmaker=s.bookmaker, market=s.market,
+        selection=s.selection, line=s.line, price_decimal=s.price_decimal,
+        is_manual=s.is_manual, freshness=_fresh(s.fetched_at),
+    )
+
+
+def _prop_out(p) -> sc.PropOut:
+    return sc.PropOut(
+        market=p.market,
+        selection=p.selection,
+        line=p.line,
+        probability=p.probability,
+        expected=p.expected,
+        base_rate=p.base_rate,
+        confidence=p.confidence,
+        sample_matches=p.sample_matches,
+        sample_minutes=p.sample_minutes,
+        insufficient=p.insufficient,
+        factors=[
+            sc.AdjustmentFactorOut(name=f.name, value=f.value, applied=f.applied, basis=f.basis)
+            for f in p.factors
+        ],
+        notes=p.notes,
+    )
+
+
+@router.get("/props/player", response_model=list[sc.PropOut])
+def player_prop_board(
+    player: str = Query(..., min_length=2),
+    opponent: str | None = Query(None),
+    source: str = Query("statsbomb"),
+    competition: str = Query("International - FIFA World Cup"),
+    season: str = Query("2022"),
+    minutes: float = Query(90.0, ge=1, le=120),
+    session: Session = Depends(get_session),
+) -> list[sc.PropOut]:
+    """Run the prop models for one player. Every number traces to ingested rates."""
+    from app.ingestion.util import name_key
+    from app.services.props_service import player_props
+
+    results = player_props(
+        session,
+        player_name_key=name_key(player),
+        source=source,
+        competition=competition,
+        season=season,
+        opponent_team_key=name_key(opponent) if opponent else None,
+        expected_minutes=minutes,
+    )
+    return [_prop_out(r) for r in results]
+
+
+@router.get("/ingestion/log", response_model=list[sc.IngestionLogOut])
+def ingestion_log(
+    session: Session = Depends(get_session),
+    limit: int = Query(50, ge=1, le=200),
+) -> list[sc.IngestionLogOut]:
+    rows = (
+        session.execute(
+            select(IngestionLog).order_by(IngestionLog.started_at.desc()).limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        sc.IngestionLogOut(
+            id=r.id, started_at=r.started_at, source=r.source, endpoint=r.endpoint,
+            status=r.status, rows_written=r.rows_written,
+            requests_used=r.requests_used, message=r.message,
+        )
+        for r in rows
+    ]
