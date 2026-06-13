@@ -75,6 +75,12 @@ fractional Kelly**.
 - **National-team rates** (`value_service._best_team_rate`): prefers the freshest
   source with enough sample — **`api-football-form`** (recent results, opponent-
   adjusted) > `api-football` (current season stats) > `statsbomb` (WC2022 floor).
+- **Form & opponent strength**: `team-form` fits opponent-adjusted attack/defence
+  from recent results across all competitions, **recency- AND competition-weighted**
+  (WC finals 1.6× / continental 1.4× / qualifiers 1.3× / Nations League 1.2× /
+  friendlies 0.5×). Player **expected minutes** come from the player's NATIONAL role
+  (avg min/appearance in qualifiers via `wcq-player-stats`), not club minutes — a
+  club squad player can be a national starter and vice versa.
 - **Matchup engine** (`models/matchup.py`): formation → positional duels → foul/card
   elevation off the *specific* opponent's foul-drawing rate (Duel Cards).
 - **Calibration** (`models/calibration.py`): leave-one-match-out backtest vs real
@@ -122,6 +128,8 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `team-form [--last N]` | recent form, opponent-adjusted strengths (freshest rates) |
 | `team-stats` | current-season team goals/cards (empty until games are played) |
 | `squads` | ingest each team's squad (players + positions) for the player board |
+| `wcq-player-stats` | WC-qualifier player stats (national-role fouls/shots/goals/cards/minutes) |
+| `player-stats --league N --season Y` | per-player season stats for any API-Football league |
 | `fbref-players --leagues "Big 5 European Leagues Combined" --seasons 2526` | fresh club player rates (fouls C/D, shots, cards) — FBref free tables have NO xG |
 | `understat-players` | current-season xG/xA (the xG-native source); backfills xG into the board |
 | `lineups-upcoming --hours N` | lineups for upcoming games (feeds duels) |

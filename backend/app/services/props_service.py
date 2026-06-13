@@ -282,6 +282,34 @@ def best_player_rate(session: Session, name_key_val: str | None) -> PlayerRate |
     )
 
 
+def expected_national_minutes(
+    session: Session, name_key_val: str | None, default: float = 90.0
+) -> tuple[float, str]:
+    """Estimate a player's expected minutes for a national-team match from their
+    actual national role (avg minutes/appearance in WC qualifiers/finals), NOT their
+    club minutes — a club squad player can be a national starter and vice versa.
+
+    Returns (minutes, basis). Falls back to `default` (assume starts) with a note
+    when no national appearance data exists.
+    """
+    if not name_key_val:
+        return default, "assumed full match (no national appearance data)"
+    rows = session.execute(
+        select(PlayerRate).where(
+            PlayerRate.name_key == name_key_val,
+            PlayerRate.source == "api-football",
+            PlayerRate.minutes.is_not(None),
+            PlayerRate.matches.is_not(None),
+        )
+    ).scalars().all()
+    rows = [r for r in rows if (r.matches or 0) > 0]
+    if not rows:
+        return default, "assumed full match (no national appearance data)"
+    r = max(rows, key=lambda x: x.matches or 0)
+    mpm = min(90.0, (r.minutes or 0) / (r.matches or 1))
+    return round(mpm, 1), f"~{mpm:.0f} min/national appearance ({r.matches} apps, {r.competition})"
+
+
 def _merged_opponent_form(
     session: Session, team_id: int | None, team_name: str | None
 ) -> OpponentForm | None:
@@ -350,16 +378,21 @@ def fixture_player_props(
             pr = best_player_rate(session, pl.name_key)
             if pr is None:
                 continue
+            # Expected minutes from the player's NATIONAL role (qualifier/finals
+            # appearances), not their club minutes — a club squad player can be a
+            # national starter and vice versa.
+            em, em_basis = expected_national_minutes(session, pl.name_key,
+                                                     default=expected_minutes)
             props = player_props(
-                session, player_rate=pr, opponent_form=opp_form,
-                expected_minutes=expected_minutes,
+                session, player_rate=pr, opponent_form=opp_form, expected_minutes=em,
             )
             if not props:
                 continue
             ag = _pick(props, "anytime_goalscorer")
             fl = _pick(props, "player_fouls", 1.5)
             cd = _pick(props, "player_card")
-            base = {"player": pl.name, "position": pl.position}
+            base = {"player": pl.name, "position": pl.position,
+                    "exp_minutes": em, "minutes_basis": em_basis}
             if ag and not ag.insufficient:
                 scorers.append({**base, "probability": ag.probability, "confidence": ag.confidence})
             if fl and not fl.insufficient:
@@ -373,8 +406,9 @@ def fixture_player_props(
 
     return {
         "fixture_id": fixture_id,
-        "source_note": "player rates: freshest available per player (FBref club season "
-                       "preferred, StatsBomb WC2022 fallback); opponent merged across sources",
+        "source_note": "rates: freshest per player (FBref club, Understat xG, WC "
+                       "qualifiers, StatsBomb); expected minutes from national role; "
+                       "opponent merged across sources",
         "home": board_for(fx.home_team, fx.away_team),
         "away": board_for(fx.away_team, fx.home_team),
     }

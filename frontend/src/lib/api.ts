@@ -166,6 +166,8 @@ export interface PlayerPropEntry {
   probability: number;
   confidence: string;
   line: number | null;
+  exp_minutes: number | null;
+  minutes_basis: string | null;
 }
 
 export interface TeamPlayerBoard {

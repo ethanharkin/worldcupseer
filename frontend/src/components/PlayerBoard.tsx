@@ -78,9 +78,12 @@ function List({ title, rows }: { title: string; rows: PlayerPropEntry[] }) {
       <table className="w-full border-collapse font-mono text-xs">
         <tbody>
           {rows.slice(0, 6).map((r, i) => (
-            <tr key={i} className="row-hover">
+            <tr key={i} className="row-hover" title={r.minutes_basis ?? ""}>
               <td className="px-3 py-1 text-text">{r.player}</td>
               <td className="px-3 py-1 text-right text-muted">{r.position ?? ""}</td>
+              <td className="px-3 py-1 text-right text-muted">
+                {r.exp_minutes !== null ? `${Math.round(r.exp_minutes)}'` : ""}
+              </td>
               <td className="px-3 py-1 text-right text-text">
                 {(r.probability * 100).toFixed(0)}%
               </td>

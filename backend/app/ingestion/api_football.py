@@ -23,7 +23,7 @@ from app.ingestion.budget import BudgetExceeded, remaining, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
 from app.ingestion.team_aliases import canonical_team_key
-from app.ingestion.util import name_key, to_float, to_int
+from app.ingestion.util import name_key, per90, to_float, to_int
 
 SOURCE = "api-football"
 SOURCE_FORM = "api-football-form"
@@ -333,6 +333,27 @@ def _get_or_make_team_rate(session: Session, team_id: int, nkey: str | None,
     return rate
 
 
+def _competition_weight(league_name: str | None) -> float:
+    """Weight competitive internationals above friendlies in the form fit.
+
+    Competitive matches (qualifiers, Nations League, continental/World finals)
+    reflect a team's true level far better than friendlies, so they count more.
+    """
+    n = (league_name or "").lower()
+    if "frien" in n:
+        return 0.5
+    if "world cup" in n and "qualif" not in n:
+        return 1.6  # World Cup finals
+    if any(k in n for k in ("euro", "copa am", "africa cup", "afcon",
+                            "asian cup", "gold cup", "nations cup")):
+        return 1.4  # continental finals
+    if "qualif" in n:
+        return 1.3  # World Cup / continental qualifiers
+    if "nations league" in n:
+        return 1.2
+    return 1.0
+
+
 def _recency_weight(date_iso: str | None, now: datetime, halflife_days: float) -> float:
     """Exponential recency weight: a match `halflife_days` old counts half as much."""
     dt = _parse_kickoff(date_iso)
@@ -421,10 +442,10 @@ def ingest_team_form(
                     a = (item.get("teams", {}) or {}).get("away", {}) or {}
                     if h.get("id") is None or a.get("id") is None:
                         continue
-                    pool[fid] = {
-                        "hid": h["id"], "aid": a["id"], "gh": gh, "ga": ga,
-                        "w": _recency_weight(fx.get("date"), now, halflife_days),
-                    }
+                    lg_name = (item.get("league", {}) or {}).get("name", "")
+                    w = _recency_weight(fx.get("date"), now, halflife_days)
+                    w *= _competition_weight(lg_name)
+                    pool[fid] = {"hid": h["id"], "aid": a["id"], "gh": gh, "ga": ga, "w": w}
                     names[h["id"]] = h.get("name") or names.get(h["id"], str(h["id"]))
                     names[a["id"]] = a.get("name") or names.get(a["id"], str(a["id"]))
 
@@ -582,3 +603,109 @@ def ingest_squads(
             session.commit()
         result.rows_written = written
         return written
+
+
+def ingest_player_statistics(
+    session: Session, *, league_id: int, season: int, competition_label: str | None = None
+) -> int:
+    """Ingest per-player season statistics for a league (paginated) as PlayerRate
+    rows (source 'api-football'). Used for World Cup qualifiers / the finals so every
+    squad player has NATIONAL-role rates (fouls drawn/committed, shots, goals, cards,
+    minutes) — coverage that club-only feeds (FBref/Understat big-5) can't give.
+
+    No xG (API-Football lacks it) — xG still backfills from Understat/StatsBomb.
+    """
+    from sqlalchemy import select as _select
+    settings = get_settings()
+    comp = competition_label or f"league-{league_id}"
+
+    with ingestion_run(session, SOURCE, f"player_stats:{league_id}:{season}") as result:
+        if not settings.has_api_football:
+            result.status = "skipped"
+            result.message = "API_FOOTBALL_KEY not set"
+            return 0
+
+        written = 0
+        page = 1
+        with _client(settings) as client:
+            while True:
+                if remaining(session, SOURCE, settings.api_football_daily_budget) <= 0:
+                    result.status = "partial"
+                    result.message = f"budget reached after {written} players"
+                    break
+                try:
+                    reserve(session, SOURCE, settings.api_football_daily_budget, 1)
+                except BudgetExceeded:
+                    result.status = "partial"
+                    break
+                payload = client.get_json(
+                    _path(settings, "/players"),
+                    params={"league": league_id, "season": season, "page": page},
+                )
+                result.requests_used += 1
+                items = payload.get("response", []) or []
+                for it in items:
+                    pl = it.get("player", {}) or {}
+                    pid = pl.get("id")
+                    pname = pl.get("name")
+                    if not pname:
+                        continue
+                    stats = it.get("statistics", []) or []
+                    st = next((x for x in stats if (x.get("league", {}) or {}).get("id") == league_id), stats[0] if stats else None)
+                    if not st:
+                        continue
+                    games = st.get("games", {}) or {}
+                    minutes = to_int(games.get("minutes"))
+                    matches = to_int(games.get("appearences"))
+                    if not minutes:
+                        continue
+                    nkey = name_key(pname)
+                    rate = _get_or_make_apifootball_player_rate(session, nkey, comp, str(season))
+                    rate.player_name = pname
+                    # Match by name_key; don't FK to players (qualifier players
+                    # aren't all in our squads table).
+                    rate.player_id = None
+                    rate.team_name = (st.get("team", {}) or {}).get("name")
+                    rate.minutes = minutes
+                    rate.matches = matches
+                    goals = st.get("goals", {}) or {}
+                    shots = st.get("shots", {}) or {}
+                    fouls = st.get("fouls", {}) or {}
+                    cards = st.get("cards", {}) or {}
+                    passes = st.get("passes", {}) or {}
+                    rate.goals_per90 = per90(goals.get("total"), minutes)
+                    rate.assists_per90 = per90(goals.get("assists"), minutes)
+                    rate.shots_per90 = per90(shots.get("total"), minutes)
+                    rate.sot_per90 = per90(shots.get("on"), minutes)
+                    rate.fouls_committed_per90 = per90(fouls.get("committed"), minutes)
+                    rate.fouls_drawn_per90 = per90(fouls.get("drawn"), minutes)
+                    rate.yellow_per90 = per90(cards.get("yellow"), minutes)
+                    rate.key_passes_per90 = per90(passes.get("key"), minutes)
+                    written += 1
+                paging = payload.get("paging", {}) or {}
+                if page >= int(paging.get("total", 1) or 1):
+                    break
+                page += 1
+            session.commit()
+        result.rows_written = written
+        return written
+
+
+def _get_or_make_apifootball_player_rate(session: Session, nkey: str | None,
+                                         comp: str, season: str) -> "TeamRate":
+    from app.db.models import PlayerRate
+    from sqlalchemy import select as _select
+    existing = session.execute(
+        _select(PlayerRate).where(
+            PlayerRate.name_key == nkey,
+            PlayerRate.source == SOURCE,
+            PlayerRate.competition == comp,
+            PlayerRate.season == season,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        return existing
+    rate = PlayerRate(name_key=nkey, source=SOURCE, competition=comp, season=season)
+    session.add(rate)
+    session.flush()
+    return rate

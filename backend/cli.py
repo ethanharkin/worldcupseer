@@ -83,6 +83,47 @@ def cmd_team_stats(
     typer.echo(f"Team-rate rows written: {n}")
 
 
+@app.command("player-stats")
+def cmd_player_stats(
+    league: int = typer.Option(..., help="API-Football league id"),
+    season: int = typer.Option(..., help="Season start year"),
+    label: str = typer.Option(None, help="competition label to store"),
+) -> None:
+    """Ingest per-player season stats for a league (national-role fouls/shots/etc.)."""
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_player_statistics(
+            session, league_id=league, season=season, competition_label=label
+        )
+    typer.echo(f"Player-stat rows written: {n}")
+
+
+@app.command("wcq-player-stats")
+def cmd_wcq_player_stats() -> None:
+    """Ingest WC-qualifier player stats across all confederations — every squad
+    player's national-role form (fouls, shots, goals, cards, minutes)."""
+    init_db()
+    # (league_id, season, label) for the 2026 qualifying cycle.
+    wcq = [
+        (32, 2024, "WCQ-Europe"), (34, 2026, "WCQ-South America"),
+        (30, 2026, "WCQ-Asia"), (29, 2023, "WCQ-Africa"),
+        (31, 2026, "WCQ-CONCACAF"), (33, 2026, "WCQ-Oceania"),
+        (37, 2026, "WCQ-Playoff"),
+    ]
+    total = 0
+    with session_scope() as session:
+        for lid, season, label in wcq:
+            try:
+                n = api_football.ingest_player_statistics(
+                    session, league_id=lid, season=season, competition_label=label
+                )
+                typer.echo(f"  {label} ({season}): {n}")
+                total += n
+            except Exception as exc:  # noqa: BLE001
+                typer.echo(f"  {label}: FAILED ({type(exc).__name__}: {exc})")
+    typer.echo(f"Total WCQ player-stat rows: {total}")
+
+
 @app.command("squads")
 def cmd_squads(
     season: int = typer.Option(None),

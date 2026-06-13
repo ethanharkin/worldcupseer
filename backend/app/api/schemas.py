@@ -155,6 +155,8 @@ class PlayerPropEntry(BaseModel):
     probability: float
     confidence: str
     line: float | None = None
+    exp_minutes: float | None = None
+    minutes_basis: str | None = None
 
 
 class TeamPlayerBoard(BaseModel):
