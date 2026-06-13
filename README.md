@@ -14,22 +14,29 @@ This runs on your machine, stores data in local SQLite, and uses your own API ke
 
 ---
 
-## Status — Phase 1 (data layer) complete
+## Status — all six phases complete
 
-What works now:
+1. **Data layer** — FastAPI + normalised SQLite, ingestion (API-Football,
+   The Odds API, FBref/Understat via `soccerdata`, StatsBomb open data) with
+   caching, per-source daily request budgets, freshness stamps, gap logging.
+2. **Prop models** — `base rate → adjustment factors → Poisson → probability`
+   for shots/SoT, anytime/first scorer, assists, corners (team + match), fouls,
+   cards. Empirical-Bayes shrinkage toward population baselines. Honest LOO
+   backtest (beats the naive base-rate predictor; calibration reported).
+3. **Matchup engine** — formation → positional duels → interaction modelling
+   that elevates foul/card expectations off the *specific* opponent's rates.
+4. **Value layer** — implied prob, de-vig (overround removal), edge, EV,
+   conservative fractional-Kelly staking with bankroll/stake caps.
+5. **LLM summaries** — Anthropic (default `claude-sonnet-4-6`), language only,
+   with a hard no-fabricated-numbers system prompt, DB-backed caching, graceful
+   no-key path. Value write-ups, qualitative context, team-news structuring.
+6. **Broadcast Terminal UI** — fixtures/matches rail, source-health + freshness
+   bar, dense prop board, the signature **Edge Meter** (amber only on real +EV)
+   and **Duel Cards**, plus a manual odds → value workbench.
 
-- **Backend** (FastAPI) with a normalised SQLite schema, an ingestion layer with
-  caching / rate-limit budgets / freshness stamps, a freshness + confidence
-  service, and a REST API.
-- **Ingestion sources**: API-Football (fixtures, lineups), The Odds API (match
-  markets + manual odds entry), FBref/Understat via `soccerdata` (player & team
-  rates), StatsBomb open data (calibration aggregates).
-- **Frontend** (Next.js, "Broadcast Terminal" design) skeleton: fixtures rail,
-  per-source health + freshness bar, and a live player-rates check.
-
-Later phases (per the project brief): prop models → matchup engine → value layer
-(de-vig / edge / Kelly) → LLM summaries → full prop board UI with the **Edge Meter**
-and **Duel Cards**.
+`55` backend unit tests pass. With **no API keys**, StatsBomb open data drives the
+whole app end-to-end (matches, duels, model props, value vs hand-entered odds).
+Add an `API_FOOTBALL_KEY` for live 2026 fixtures/lineups — the same boards apply.
 
 ---
 
