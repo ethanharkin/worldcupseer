@@ -150,6 +150,38 @@ def cmd_odds() -> None:
     typer.echo(f"Odds rows written: {n} (fixtures seeded from events as needed)")
 
 
+@app.command("refresh-today")
+def cmd_refresh_today(
+    hours: float = typer.Option(18.0, help="Window for richer per-event markets"),
+    markets: str = typer.Option("totals,btts", help="Per-event markets to fetch"),
+    with_form: bool = typer.Option(True, help="Also refresh national-team form"),
+) -> None:
+    """One command for matchday: h2h odds (all games), richer markets for games in
+    the window, and (optionally) refreshed national-team form. Budget-friendly.
+    """
+    init_db()
+    mlist = [m.strip() for m in markets.split(",") if m.strip()]
+    with session_scope() as session:
+        def step(label, fn):
+            try:
+                n = fn()
+                typer.echo(f"  {label}: {n}")
+            except Exception as exc:  # noqa: BLE001 — keep going through the steps
+                typer.echo(f"  {label}: FAILED ({type(exc).__name__}: {exc})")
+
+        typer.echo("Refreshing today's data:")
+        key = odds_api.find_worldcup_sport_key(session)
+        if key:
+            step("h2h odds (all games)", lambda: odds_api.ingest_match_odds(session, key))
+            step(f"per-event {markets} (next {hours:.0f}h)",
+                 lambda: odds_api.ingest_event_odds(session, key, window_hours=hours, markets=mlist))
+        else:
+            typer.echo("  odds: no World Cup sport key active")
+        if with_form:
+            step("national-team form", lambda: api_football.ingest_team_form(session))
+    typer.echo("Done. Reload the app to see updated edges.")
+
+
 @app.command("event-odds")
 def cmd_event_odds(
     hours: float = typer.Option(24.0, help="Only fetch games kicking off within N hours"),

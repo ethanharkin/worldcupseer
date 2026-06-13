@@ -1,0 +1,159 @@
+# CLAUDE.md — worldcupseer
+
+Project context for AI assistants. Read this first on a fresh conversation.
+
+## What this is
+
+A **local, single-user web app** that finds value in player and match prop bets
+for the **2026 FIFA World Cup**, benchmarked against **Paddy Power**. It produces
+model probabilities for props, compares them to de-vigged bookmaker odds to surface
+**+EV** bets, and writes plain-English explanations. It runs on the user's machine,
+stores data in local SQLite, and uses the user's own API keys.
+
+### The cardinal rule (do not violate)
+
+**No fabricated numbers.** Every probability traces to real ingested data and an
+explicit model. If the data to model a prop isn't there, show **"insufficient
+data"** — never guess. Missing source values are stored `NULL`, surfaced as
+insufficient, never as `0`. The **LLM is used for language only**, never as the
+source of any number; its system prompts forbid inventing figures. The user stakes
+real money on these outputs, so silent hallucination is the worst failure.
+
+Every figure carries **data freshness** and a **confidence band** (sample size).
+
+## Stack & layout
+
+- **Backend:** Python 3.14, FastAPI, SQLAlchemy 2.0, SQLite. Lives in `backend/`.
+  venv at `backend/.venv`. All data ingestion, modelling, value logic here.
+- **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind, in `frontend/`.
+  "Broadcast Terminal" design (dark floodlit palette, condensed display + IBM Plex
+  Mono for figures; amber `#E8B23A` reserved for +EV). Talks to the API over REST.
+- **LLM:** Anthropic SDK, model from `ANTHROPIC_MODEL` (default `claude-sonnet-4-6`).
+- **Config:** everything via `.env` (see `.env.example`); never hard-code keys.
+
+```
+backend/app/
+  config.py            env settings (relative sqlite path resolves to repo root)
+  db/{database,models} SQLite engine + ORM (every row has fetched_at + source)
+  ingestion/           one module per source + http client, budget, logging, utils
+    api_football.py    fixtures, lineups, team statistics, team FORM (recent results)
+    odds_api.py        The Odds API: bulk h2h, windowed per-event, manual entry, de-vig seed
+    soccerdata_source  FBref/Understat player + team per-90 rates
+    statsbomb_source   StatsBomb open-data minute-accurate rates (calibration + WC2022)
+    team_aliases.py    canonical_team_key — cross-source national-team name matching
+    budget.py          per-source daily request budgets (api_usage table)
+  models/              prop models (pure, tested): distributions, base, factors,
+                       context, shots, goals, corners, discipline, matchup, value,
+                       match (1X2/BTTS), shrinkage, calibration
+  services/            freshness, props_service, value_service, odds_service, matchup_service
+  api/{routes,schemas} REST API
+  main.py              FastAPI app
+backend/cli.py         Typer CLI — all ingestion + analysis commands
+backend/tests/         pytest (63 tests; pure-function + honesty-rule coverage)
+frontend/src/
+  app/page.tsx         terminal shell: rail (live fixtures / WC2022 toggle) + panels
+  components/          SourceBar, FixtureRail, DuelCards, PropBoard, EdgeMeter,
+                       OddsPanel, MarketEdges, ModelBoard
+  lib/{api,format}     typed API client + formatters
+scripts/               setup.ps1 / dev.ps1 (Windows one-command startup)
+data/                  local SQLite (gitignored) — at repo-root/data/worldcupseer.db
+```
+
+## Modelling approach
+
+Consistent chain across props: **base rate → adjustment factors → distribution →
+probability**, then for value: **decimal odds → implied → de-vig → edge → EV →
+fractional Kelly**.
+
+- **Player props** (shots, SoT, anytime/first scorer, assists, fouls, cards):
+  Poisson on per-90 rate × expected minutes × opponent factor × venue. Rates from
+  StatsBomb/FBref. **Empirical-Bayes shrinkage** (`models/shrinkage.py`) pulls
+  small samples toward population baselines. Match by `name_key`.
+- **Match markets** (1X2, total goals O/U, BTTS): independent-Poisson on each
+  team's expected goals (`models/match.py`, `models/goals.py`), from national-team
+  goal rates adjusted by opponent strength.
+- **National-team rates** (`value_service._best_team_rate`): prefers the freshest
+  source with enough sample — **`api-football-form`** (recent results, opponent-
+  adjusted) > `api-football` (current season stats) > `statsbomb` (WC2022 floor).
+- **Matchup engine** (`models/matchup.py`): formation → positional duels → foul/card
+  elevation off the *specific* opponent's foul-drawing rate (Duel Cards).
+- **Calibration** (`models/calibration.py`): leave-one-match-out backtest vs real
+  StatsBomb outcomes; reported honestly (beats the naive base-rate predictor).
+
+## Data sources & limits (verified June 2026)
+
+- **API-Football** (`v3.football.api-sports.io`, direct host → paths are bare
+  `/fixtures`, NOT `/v3/...`; RapidAPI host needs `/v3`). **PAID plan** (free tier
+  capped at seasons 2022–2024; live 2026 needs paid). Budget guard
+  `API_FOOTBALL_DAILY_BUDGET`.
+- **The Odds API**: `/sports` and `/events` are FREE; odds calls cost `markets ×
+  regions` credits. Bulk `/odds` serves only **h2h** for the WC. Richer markets
+  (totals, btts) via **windowed per-event** calls (see `event-odds` /
+  `refresh-today`). Free tier ~500/month; `ODDS_API_DAILY_BUDGET` is a local guard.
+  Paddy Power player props are NOT carried → entered manually.
+- **FBref/Understat** via `soccerdata` (free, scraped, ~10 req/min, daily). Understat
+  is club-only (no internationals).
+- **StatsBomb** open data (free, no key) — WC2022 player + team rates, calibration.
+
+## How to run
+
+Servers are usually started directly (no PowerShell policy change needed):
+`cd backend && .venv/Scripts/python.exe -m uvicorn app.main:app --port 8000`
+(~15–20s startup — heavy scraper imports; the server has NO `--reload`, so restart
+after backend code changes) and `cd frontend && npm run dev` (hot-reloads).
+Then open http://localhost:3000. Windows one-shot: `scripts/dev.ps1` (run via
+`powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1`; needs `.env`).
+
+Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
+
+## CLI (run from `backend/`)
+
+| Command | Purpose |
+|---|---|
+| `init-db` / `status` | create schema / show configured sources |
+| `fixtures [--season --league]` | ingest World Cup fixtures (API-Football) |
+| `team-form [--last N]` | recent form, opponent-adjusted strengths (freshest rates) |
+| `team-stats` | current-season team goals/cards (empty until games are played) |
+| `lineups-upcoming --hours N` | lineups for upcoming games (feeds duels) |
+| `odds` | bulk h2h odds for all games (1 credit) |
+| `event-odds --hours N --markets totals,btts` | richer markets for games in a window |
+| `refresh-today [--hours 18] [--no-with-form]` | **matchday bundle: h2h + per-event window + form** |
+| `devig <fixture_id>` | show de-vigged fair probabilities for stored odds |
+| `props --player X [--opponent Y]` | run all player prop models |
+| `value --player X --market m --over-odds o [--under-odds u] [--explain]` | model vs price → edge/EV/Kelly (+ LLM write-up) |
+| `manual-odds ...` | record a hand-entered Paddy Power price |
+| `statsbomb-list` / `statsbomb-ingest <comp> <season>` | calibration data (no key) |
+| `calibrate <comp> <season>` | LOO backtest report |
+| `duels <statsbomb_match_id>` | positional duel foul/card elevation |
+
+## Key REST endpoints
+
+`/api/status`, `/api/fixtures`, `/api/fixtures/{id}/lineups`,
+`/api/fixtures/{id}/odds/devigged`, `/api/fixtures/{id}/value-markets`
+(auto h2h + BTTS edges), `/api/fixtures/{id}/model-board` (1X2/totals/BTTS model
++ fair odds), `/api/props/player`, `/api/value/player`, `/api/duels/statsbomb`,
+`/api/statsbomb/matches`, `/api/rates/search`, `/api/odds/manual`.
+
+## Current live state & honest caveats
+
+- Phases 1–6 complete; API-Football on a paid plan; ~72 live 2026 fixtures + live
+  Paddy Power **h2h** odds ingested; national-team **form** ingested (opponent-adjusted).
+- Auto-edged markets: **h2h and BTTS** (both priced + de-vigged). **Totals**: model
+  + fair odds shown (Model board), but Paddy Power isn't pricing WC totals via the
+  feed yet, so no auto-edge until they do.
+- Team-name spelling differs across feeds; `team_aliases.canonical_team_key` handles
+  the known cases (Czechia, Türkiye, Congo DR, Cape Verde Islands, USA, etc.).
+- Player-prop edges use StatsBomb WC2022 player rates (match by name) + manual Paddy
+  Power prop prices (the API doesn't carry them).
+- Conventions: per-90 rates; `name_key`/`canonical_team_key` for joins; synthetic
+  **negative** fixture/team ids are odds-seeded, **positive** are API-Football.
+  After backend code changes, restart uvicorn. Commit messages end with the
+  Co-Authored-By trailer.
+
+## Conventions for working here
+
+- Favour clear, typed, testable Python over cleverness. Keep the no-fabrication
+  rule and freshness/confidence surfacing in everything.
+- New ingestion: stamp `fetched_at` + `source`, respect daily budgets, log gaps.
+- New models: pure functions with unit tests; return "insufficient" rather than guess.
+- Check in with the user after each significant phase.
