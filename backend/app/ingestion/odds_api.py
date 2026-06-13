@@ -11,7 +11,7 @@ Free tier = 25 requests/day; every request is budget-guarded.
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -176,8 +176,13 @@ def _ensure_fixture(session: Session, event: dict, sport_key: str) -> int | None
         h = name_key(fx.home_team.name) if fx.home_team else None
         a = name_key(fx.away_team.name) if fx.away_team else None
         if {h, a} == {home, away}:
-            if commence and fx.kickoff_utc and abs(commence - fx.kickoff_utc) > timedelta(days=1):
-                continue
+            if commence and fx.kickoff_utc:
+                # SQLite returns naive datetimes; treat stored kickoff as UTC.
+                kdt = fx.kickoff_utc
+                if kdt.tzinfo is None:
+                    kdt = kdt.replace(tzinfo=timezone.utc)
+                if abs(commence - kdt) > timedelta(days=1):
+                    continue
             return fx.id
 
     # Seed a synthetic fixture from the event.

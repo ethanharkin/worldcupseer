@@ -66,6 +66,23 @@ def cmd_fixtures(
     typer.echo(f"Fixtures written: {n}")
 
 
+@app.command("team-stats")
+def cmd_team_stats(
+    season: int = typer.Option(None, help="Season start year"),
+    league: int = typer.Option(None, help="League id (World Cup = 1)"),
+) -> None:
+    """Ingest national-team season stats (goals for/against, cards) from API-Football.
+
+    One request per team. Powers automatic edges on match-total-goals (and team
+    cards) markets. Corners/fouls aren't in API-Football team stats — those models
+    fall back to other sources (e.g. StatsBomb) where present.
+    """
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_team_statistics(session, league_id=league, season=season)
+    typer.echo(f"Team-rate rows written: {n}")
+
+
 @app.command("lineups")
 def cmd_lineups(fixture_id: int) -> None:
     """Ingest lineups for one fixture (1 request)."""

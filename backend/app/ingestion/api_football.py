@@ -15,12 +15,14 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from sqlalchemy import select
+
 from app.config import Settings, get_settings
-from app.db.models import Fixture, LineupEntry, Player, Team
-from app.ingestion.budget import BudgetExceeded, reserve
+from app.db.models import Fixture, LineupEntry, Player, Team, TeamRate
+from app.ingestion.budget import BudgetExceeded, remaining, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
-from app.ingestion.util import name_key, to_int
+from app.ingestion.util import name_key, to_float, to_int
 
 SOURCE = "api-football"
 _RAPIDAPI_HOST_SUFFIX = "rapidapi.com"
@@ -221,3 +223,109 @@ def _ensure_player(session: Session, pid: int, name: str | None, team_id: int | 
     if team_id is not None:
         player.team_id = team_id
     player.source = SOURCE
+
+
+def _sum_card_totals(card_block: dict | None) -> int | None:
+    """Sum 'total' across API-Football's by-minute card intervals. None if absent."""
+    if not isinstance(card_block, dict):
+        return None
+    total = 0
+    seen = False
+    for interval in card_block.values():
+        if isinstance(interval, dict) and interval.get("total") is not None:
+            total += int(interval["total"])
+            seen = True
+    return total if seen else None
+
+
+def ingest_team_statistics(
+    session: Session, *, league_id: int | None = None, season: int | None = None
+) -> int:
+    """Pull per-team season statistics (goals for/against, cards) for every team in
+    the competition and store them as TeamRate rows (source 'api-football').
+
+    One request per team. API-Football team statistics do NOT include corners or
+    fouls, so those stay NULL here — corner/foul models fall back to other sources
+    (e.g. StatsBomb) where available. Per-match rates use matches played as the
+    exposure (≈ per-90 for full matches).
+    """
+    settings = get_settings()
+    league_id = league_id or settings.worldcup_league_id
+    season = season or settings.worldcup_season
+
+    with ingestion_run(session, SOURCE, "team_statistics") as result:
+        if not settings.has_api_football:
+            result.status = "skipped"
+            result.message = "API_FOOTBALL_KEY not set"
+            return 0
+
+        # Team ids come from the already-ingested fixtures (no extra request).
+        rows = session.execute(
+            select(Fixture.home_team_id, Fixture.away_team_id).where(
+                Fixture.league_id == league_id, Fixture.season == season
+            )
+        ).all()
+        team_ids = sorted({t for pair in rows for t in pair if t and t > 0})
+        if not team_ids:
+            result.status = "partial"
+            result.message = "no teams found — ingest fixtures first"
+            return 0
+
+        written = 0
+        with _client(settings) as client:
+            for tid in team_ids:
+                if remaining(session, SOURCE, settings.api_football_daily_budget) <= 0:
+                    result.status = "partial"
+                    result.message = f"daily budget reached after {written} teams"
+                    break
+                try:
+                    reserve(session, SOURCE, settings.api_football_daily_budget, 1)
+                except BudgetExceeded:
+                    result.status = "partial"
+                    break
+                payload = client.get_json(
+                    _path(settings, "/teams/statistics"),
+                    params={"league": league_id, "season": season, "team": tid},
+                )
+                result.requests_used += 1
+                r = payload.get("response") or {}
+                if not r:
+                    continue
+                team = r.get("team", {}) or {}
+                matches = to_int((r.get("fixtures", {}).get("played", {}) or {}).get("total"))
+                goals = r.get("goals", {}) or {}
+                gf = to_int(((goals.get("for", {}) or {}).get("total", {}) or {}).get("total"))
+                ga = to_int(((goals.get("against", {}) or {}).get("total", {}) or {}).get("total"))
+                yellow = _sum_card_totals((r.get("cards", {}) or {}).get("yellow"))
+
+                tname = team.get("name") or f"team-{tid}"
+                rate = _get_or_make_team_rate(session, tid, name_key(tname), str(season))
+                rate.team_name = tname
+                rate.matches = matches
+                if matches and matches > 0:
+                    rate.goals_for_per90 = round(gf / matches, 4) if gf is not None else None
+                    rate.goals_against_per90 = round(ga / matches, 4) if ga is not None else None
+                    rate.yellow_for_per90 = round(yellow / matches, 4) if yellow is not None else None
+                written += 1
+            session.commit()
+        result.rows_written = written
+        return written
+
+
+def _get_or_make_team_rate(session: Session, team_id: int, nkey: str | None,
+                           season: str) -> TeamRate:
+    existing = session.execute(
+        select(TeamRate).where(
+            TeamRate.team_id == team_id,
+            TeamRate.source == SOURCE,
+            TeamRate.competition == "World Cup",
+            TeamRate.season == season,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        return existing
+    rate = TeamRate(team_id=team_id, source=SOURCE, competition="World Cup",
+                    season=season, name_key=nkey)
+    session.add(rate)
+    session.flush()
+    return rate

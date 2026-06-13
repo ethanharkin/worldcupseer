@@ -185,6 +185,8 @@ export const api = {
     getJSON<StatsbombMatch[]>("/api/statsbomb/matches"),
   deviggedOdds: (fixtureId: number) =>
     getJSON<DeviggedMarket[]>(`/api/fixtures/${fixtureId}/odds/devigged`),
+  fixtureMarkets: (fixtureId: number) =>
+    getJSON<ValueResult[]>(`/api/fixtures/${fixtureId}/value-markets`),
   duels: (matchId: number) =>
     getJSON<Duel[]>(`/api/duels/statsbomb?match_id=${matchId}`),
   playerProps: (player: string, opponent?: string) => {

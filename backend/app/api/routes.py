@@ -402,6 +402,16 @@ def statsbomb_matches(
     ]
 
 
+@router.get("/fixtures/{fixture_id}/value-markets", response_model=list[sc.ValueOut])
+def fixture_value_markets(
+    fixture_id: int, session: Session = Depends(get_session)
+) -> list[sc.ValueOut]:
+    """Automatic match-market edges: model (national-team rates) vs de-vigged odds."""
+    from app.services.value_service import assess_fixture_markets
+
+    return [sc.ValueOut(**a.__dict__) for a in assess_fixture_markets(session, fixture_id)]
+
+
 @router.get("/duels/statsbomb", response_model=list[sc.DuelOut])
 def statsbomb_duels(
     match_id: int = Query(..., description="StatsBomb match id"),

@@ -7,11 +7,20 @@ report edge / EV / a conservative fractional-Kelly stake.
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.db.models import Fixture, TeamRate
+from app.models.distributions import poisson_over
+from app.models.factors import compute_baselines
+from app.models.goals import expected_match_total_goals, expected_team_goals
+from app.models.match import match_outcome_probs
 from app.models.value import ValueAssessment, assess_value, devig_two_way
+from app.services.freshness import confidence_from_sample
+from app.services.odds_service import devig_fixture
 from app.services.props_service import player_props
+from app.ingestion.util import name_key
 
 
 def _find_prop(props: list, market: str, line: float | None):
@@ -93,3 +102,141 @@ def assess_player_market(
         assessment.summary = summarize_value(session, assessment, prop)
 
     return assessment
+
+
+def _best_team_rate(session: Session, team_name: str | None) -> TeamRate | None:
+    """The TeamRate for a team with real goal rates, preferring the largest sample.
+
+    This auto-prefers richer history now (StatsBomb WC2022, ~7 games) and switches
+    to live tournament rates as they accumulate enough matches to overtake.
+    """
+    nk = name_key(team_name)
+    if not nk:
+        return None
+    rows = session.execute(
+        select(TeamRate).where(
+            TeamRate.name_key == nk,
+            TeamRate.goals_for_per90.is_not(None),
+            TeamRate.goals_against_per90.is_not(None),
+        )
+    ).scalars().all()
+    if not rows:
+        return None
+    return max(rows, key=lambda r: r.matches or 0)
+
+
+def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAssessment]:
+    """Automatic edges on match-total-goals: model (from national-team rates) vs the
+    de-vigged Paddy Power totals odds. Returns one assessment per priced O/U line.
+
+    Honest about gaps: returns [] when team rates or totals odds are missing, rather
+    than guessing. Corner/card markets need their own odds (per-event endpoint) and
+    corner/foul rates, so they're not produced here yet.
+    """
+    fx = session.get(Fixture, fixture_id)
+    if fx is None or fx.home_team is None or fx.away_team is None:
+        return []
+
+    home = _best_team_rate(session, fx.home_team.name)
+    away = _best_team_rate(session, fx.away_team.name)
+    if home is None or away is None:
+        return []
+
+    # Baselines from the chosen home rate's context (same source/comp/season set).
+    context_rates = session.execute(
+        select(TeamRate).where(
+            TeamRate.source == home.source,
+            TeamRate.competition == home.competition,
+            TeamRate.season == home.season,
+        )
+    ).scalars().all()
+    baselines = compute_baselines(context_rates)
+
+    lam_total = expected_match_total_goals(
+        home.goals_for_per90, away.goals_against_per90,
+        away.goals_for_per90, home.goals_against_per90, baselines,
+    )
+    if lam_total is None or lam_total <= 0:
+        return []
+
+    sample = min(home.matches or 0, away.matches or 0)
+    confidence = confidence_from_sample(sample, None)
+    rate_note = (
+        f"team goal rates: {home.source} {home.competition} {home.season} "
+        f"(min {sample} matches)"
+    )
+
+    # Match-outcome (1X2) probabilities — the h2h market is what's priced.
+    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90,
+                                   baselines.goals_against)
+    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90,
+                                   baselines.goals_against)
+    p_home, p_draw, p_away = match_outcome_probs(lam_home or 0.0, lam_away or 0.0)
+    home_nk = name_key(fx.home_team.name)
+    away_nk = name_key(fx.away_team.name)
+
+    results: list[ValueAssessment] = []
+    for market in devig_fixture(session, fixture_id):
+        if market.market == "h2h":
+            for o in market.outcomes:
+                onk = name_key(o.selection)
+                if onk == home_nk:
+                    model_p = p_home
+                elif onk == away_nk:
+                    model_p = p_away
+                elif o.selection.strip().lower() == "draw":
+                    model_p = p_draw
+                else:
+                    continue
+                a = assess_value(
+                    market="match_result", selection=o.selection,
+                    model_probability=model_p, decimal_odds=o.price_decimal,
+                    fair_probability=o.fair if market.devigged else None,
+                    overround=market.overround, confidence=confidence,
+                    **_staking_kwargs(),
+                )
+                a.notes.append(rate_note)
+                a.notes.append(
+                    f"expected goals {fx.home_team.name} {lam_home:.2f} - "
+                    f"{lam_away:.2f} {fx.away_team.name}"
+                )
+                results.append(a)
+            continue
+        if market.market != "totals" or market.line is None:
+            continue
+        over = next((o for o in market.outcomes if o.selection.lower() == "over"), None)
+        under = next((o for o in market.outcomes if o.selection.lower() == "under"), None)
+        if over is None:
+            continue
+        model_over = poisson_over(market.line, lam_total)
+        a = assess_value(
+            market="match_total_goals",
+            selection=f"Over {market.line}",
+            model_probability=model_over,
+            decimal_odds=over.price_decimal,
+            line=market.line,
+            fair_probability=over.fair if market.devigged else None,
+            overround=market.overround,
+            confidence=confidence,
+            **_staking_kwargs(),
+        )
+        a.notes.append(rate_note)
+        a.notes.append(f"match expected total goals (Poisson mean) {lam_total:.2f}")
+        results.append(a)
+        if under is not None:
+            au = assess_value(
+                market="match_total_goals",
+                selection=f"Under {market.line}",
+                model_probability=1.0 - model_over,
+                decimal_odds=under.price_decimal,
+                line=market.line,
+                fair_probability=under.fair if market.devigged else None,
+                overround=market.overround,
+                confidence=confidence,
+                **_staking_kwargs(),
+            )
+            au.notes.append(rate_note)
+            results.append(au)
+
+    results.sort(key=lambda a: a.edge, reverse=True)
+    return results
