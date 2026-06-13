@@ -11,6 +11,8 @@ correction is a future refinement.
 
 from __future__ import annotations
 
+import math
+
 from app.models.distributions import poisson_pmf
 
 
@@ -30,3 +32,8 @@ def match_outcome_probs(
             else:
                 p_away += p
     return p_home, p_draw, p_away
+
+
+def btts_yes_prob(lambda_home: float, lambda_away: float) -> float:
+    """P(both teams score) under independent Poisson = P(home>=1)·P(away>=1)."""
+    return (1.0 - math.exp(-max(0.0, lambda_home))) * (1.0 - math.exp(-max(0.0, lambda_away)))

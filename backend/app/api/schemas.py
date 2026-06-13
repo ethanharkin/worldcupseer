@@ -149,6 +149,23 @@ class DeviggedMarketOut(BaseModel):
     outcomes: list[DeviggedOutcomeOut]
 
 
+class ModelProbOut(BaseModel):
+    market: str
+    selection: str
+    probability: float
+    fair_odds: float | None
+
+
+class ModelBoardOut(BaseModel):
+    home_team: str
+    away_team: str
+    home_xg: float
+    away_xg: float
+    confidence: str
+    note: str
+    rows: list[ModelProbOut]
+
+
 class StatsbombMatchOut(BaseModel):
     match_id: int
     home: str

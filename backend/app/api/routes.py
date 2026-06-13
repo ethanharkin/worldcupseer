@@ -412,6 +412,19 @@ def fixture_value_markets(
     return [sc.ValueOut(**a.__dict__) for a in assess_fixture_markets(session, fixture_id)]
 
 
+@router.get("/fixtures/{fixture_id}/model-board", response_model=sc.ModelBoardOut | None)
+def fixture_model_board_route(
+    fixture_id: int, session: Session = Depends(get_session)
+) -> sc.ModelBoardOut | None:
+    """Model probabilities + fair odds for the main match markets (1X2, totals, BTTS)."""
+    from app.services.value_service import fixture_model_board
+
+    board = fixture_model_board(session, fixture_id)
+    if board is None:
+        return None
+    return sc.ModelBoardOut(**board)
+
+
 @router.get("/duels/statsbomb", response_model=list[sc.DuelOut])
 def statsbomb_duels(
     match_id: int = Query(..., description="StatsBomb match id"),

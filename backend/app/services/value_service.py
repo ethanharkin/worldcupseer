@@ -15,7 +15,7 @@ from app.db.models import Fixture, TeamRate
 from app.models.distributions import poisson_over
 from app.models.factors import compute_baselines
 from app.models.goals import expected_match_total_goals, expected_team_goals
-from app.models.match import match_outcome_probs
+from app.models.match import btts_yes_prob, match_outcome_probs
 from app.models.value import ValueAssessment, assess_value, devig_two_way
 from app.services.freshness import confidence_from_sample
 from app.services.odds_service import devig_fixture
@@ -258,3 +258,65 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
 
     results.sort(key=lambda a: a.edge, reverse=True)
     return results
+
+
+def fixture_model_board(session: Session, fixture_id: int) -> dict | None:
+    """Model probabilities for the main match markets (1X2, total goals O/U, BTTS),
+    from the form-based goal model, with fair decimal odds for manual comparison.
+
+    Surfaces the model's numbers even where the bookmaker market isn't ingested, so
+    you can shop a Paddy Power price against them. Returns None when team rates are
+    missing (no guessing)."""
+    fx = session.get(Fixture, fixture_id)
+    if fx is None or fx.home_team is None or fx.away_team is None:
+        return None
+    home = _best_team_rate(session, fx.home_team_id, fx.home_team.name)
+    away = _best_team_rate(session, fx.away_team_id, fx.away_team.name)
+    if home is None or away is None:
+        return None
+
+    context_rates = session.execute(
+        select(TeamRate).where(
+            TeamRate.source == home.source,
+            TeamRate.competition == home.competition,
+            TeamRate.season == home.season,
+        )
+    ).scalars().all()
+    baselines = compute_baselines(context_rates)
+    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90,
+                                   baselines.goals_against)
+    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90,
+                                   baselines.goals_against)
+    if lam_home is None or lam_away is None:
+        return None
+    lam_total = lam_home + lam_away
+
+    p_home, p_draw, p_away = match_outcome_probs(lam_home, lam_away)
+    rows: list[dict] = [
+        {"market": "match_result", "selection": fx.home_team.name, "probability": p_home},
+        {"market": "match_result", "selection": "Draw", "probability": p_draw},
+        {"market": "match_result", "selection": fx.away_team.name, "probability": p_away},
+    ]
+    for line in (1.5, 2.5, 3.5):
+        over = poisson_over(line, lam_total)
+        rows.append({"market": "total_goals", "selection": f"Over {line}", "probability": over})
+        rows.append({"market": "total_goals", "selection": f"Under {line}", "probability": 1.0 - over})
+    btts = btts_yes_prob(lam_home, lam_away)
+    rows.append({"market": "btts", "selection": "Yes", "probability": btts})
+    rows.append({"market": "btts", "selection": "No", "probability": 1.0 - btts})
+
+    for r in rows:
+        p = r["probability"]
+        r["probability"] = round(p, 4)
+        r["fair_odds"] = round(1.0 / p, 2) if p and p > 0 else None
+
+    sample = min(home.matches or 0, away.matches or 0)
+    return {
+        "home_team": fx.home_team.name,
+        "away_team": fx.away_team.name,
+        "home_xg": round(lam_home, 2),
+        "away_xg": round(lam_away, 2),
+        "confidence": confidence_from_sample(sample, None),
+        "note": f"{home.source} {home.competition} {home.season} (min {sample} matches)",
+        "rows": rows,
+    }

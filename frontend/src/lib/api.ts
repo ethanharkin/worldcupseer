@@ -160,6 +160,23 @@ export interface DeviggedMarket {
   outcomes: DeviggedOutcome[];
 }
 
+export interface ModelProb {
+  market: string;
+  selection: string;
+  probability: number;
+  fair_odds: number | null;
+}
+
+export interface ModelBoard {
+  home_team: string;
+  away_team: string;
+  home_xg: number;
+  away_xg: number;
+  confidence: string;
+  note: string;
+  rows: ModelProb[];
+}
+
 export interface StatsbombMatch {
   match_id: number;
   home: string;
@@ -187,6 +204,8 @@ export const api = {
     getJSON<DeviggedMarket[]>(`/api/fixtures/${fixtureId}/odds/devigged`),
   fixtureMarkets: (fixtureId: number) =>
     getJSON<ValueResult[]>(`/api/fixtures/${fixtureId}/value-markets`),
+  modelBoard: (fixtureId: number) =>
+    getJSON<ModelBoard | null>(`/api/fixtures/${fixtureId}/model-board`),
   duels: (matchId: number) =>
     getJSON<Duel[]>(`/api/duels/statsbomb?match_id=${matchId}`),
   playerProps: (player: string, opponent?: string) => {

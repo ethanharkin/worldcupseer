@@ -13,6 +13,7 @@ import { DuelCards } from "@/components/DuelCards";
 import { PropBoard } from "@/components/PropBoard";
 import { OddsPanel } from "@/components/OddsPanel";
 import { MarketEdges } from "@/components/MarketEdges";
+import { ModelBoard } from "@/components/ModelBoard";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -209,6 +210,11 @@ function FixtureView({ fixture }: { fixture: Fixture }) {
       <div className="mt-6">
         <SectionLabel>Match-market edges — model vs Paddy Power</SectionLabel>
         <MarketEdges fixtureId={fixture.id} />
+      </div>
+
+      <div className="mt-8">
+        <SectionLabel>Model board — 1X2 · totals · BTTS</SectionLabel>
+        <ModelBoard fixtureId={fixture.id} />
       </div>
 
       <div className="mt-8">
