@@ -199,7 +199,20 @@ function RowGroup({
         title={row.minutes_basis ?? ""}
         onClick={onToggle}
       >
-        <td className="px-3 py-1 text-text">{row.player}</td>
+        <td className="px-3 py-1 text-text">
+          {row.player}
+          {row.saved && (
+            <span
+              className={`ml-2 font-mono text-[10px] ${
+                row.saved.is_value ? "text-signal" : "text-muted"
+              }`}
+              title="saved price edge"
+            >
+              {row.saved.edge >= 0 ? "+" : ""}
+              {(row.saved.edge * 100).toFixed(1)}pt
+            </span>
+          )}
+        </td>
         <td className="px-3 py-1 text-right text-muted">{row.position ?? ""}</td>
         <td className="px-3 py-1 text-right text-muted">
           {row.exp_minutes !== null ? `${Math.round(row.exp_minutes)}'` : ""}
@@ -238,11 +251,14 @@ function ValueEditor({
   market: string;
   row: PlayerPropEntry;
 }) {
-  const [over, setOver] = useState("");
-  const [under, setUnder] = useState("");
+  const [over, setOver] = useState(row.saved ? String(row.saved.over_odds) : "");
+  const [under, setUnder] = useState(
+    row.saved?.under_odds ? String(row.saved.under_odds) : "",
+  );
   const [result, setResult] = useState<ValueResult | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [exState, setExState] = useState<"idle" | "loading" | "error">("idle");
+  const [cleared, setCleared] = useState(false);
 
   const callParams = (explain: boolean) => ({
     player: row.player,
@@ -259,17 +275,29 @@ function ValueEditor({
     if (!o || o <= 1) return;
     setState("loading");
     setResult(null);
+    setCleared(false);
     api
       .playerValue(fixtureId, callParams(false))
       .then((r) => {
         setResult(r);
         setState("idle");
+        // Persist the price so the board shows this edge on reload.
+        api
+          .savePlayerOdds(fixtureId, {
+            player: row.player,
+            side,
+            market,
+            line: row.line,
+            over_odds: o,
+            under_odds: under ? parseFloat(under) : undefined,
+          })
+          .catch(() => {});
       })
       .catch(() => setState("error"));
   }
 
   function explain() {
-    if (!result) return;
+    if (!parseFloat(over)) return;
     setExState("loading");
     api
       .playerValue(fixtureId, callParams(true))
@@ -279,6 +307,47 @@ function ValueEditor({
       })
       .catch(() => setExState("error"));
   }
+
+  function clear() {
+    api
+      .clearPlayerOdds(fixtureId, { player: row.player, market, line: row.line })
+      .catch(() => {});
+    setResult(null);
+    setOver("");
+    setUnder("");
+    setCleared(true);
+  }
+
+  // Show the live assessment if there is one, else the saved price's edge.
+  const view = result
+    ? {
+        odds: result.decimal_odds,
+        edge: result.edge,
+        ev: result.ev_per_unit,
+        isValue: result.is_value,
+        fair: result.fair_probability,
+        devigged: result.devigged,
+        stake: result.suggested_stake,
+        modelProb: result.model_probability,
+        selection: result.selection,
+        confidence: result.confidence,
+        summary: result.summary,
+      }
+    : !cleared && row.saved
+    ? {
+        odds: row.saved.over_odds,
+        edge: row.saved.edge,
+        ev: row.saved.ev_per_unit,
+        isValue: row.saved.is_value,
+        fair: row.saved.fair_probability,
+        devigged: row.saved.devigged,
+        stake: row.saved.suggested_stake,
+        modelProb: row.probability,
+        selection: row.player,
+        confidence: row.confidence,
+        summary: null as string | null,
+      }
+    : null;
 
   return (
     <div>
@@ -306,14 +375,22 @@ function ValueEditor({
         >
           {state === "loading" ? "Assessing…" : "Assess"}
         </button>
-        {result && (
+        {view && (
           <span
             className={`font-mono text-[10px] uppercase tracking-wide ${
-              result.is_value ? "text-signal" : "text-negative"
+              view.isValue ? "text-signal" : "text-negative"
             }`}
           >
-            {result.is_value ? "VALUE" : "no value"}
+            {view.isValue ? "VALUE" : "no value"}
           </span>
+        )}
+        {view && (
+          <button
+            onClick={clear}
+            className="border rule px-2 py-1 font-mono text-[10px] uppercase tracking-wide text-muted row-hover"
+          >
+            Clear
+          </button>
         )}
       </div>
 
@@ -323,41 +400,39 @@ function ValueEditor({
         </p>
       )}
 
-      {result && (
+      {view && (
         <div className="mt-2">
           <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
             <span>
-              odds <span className="text-text">{fmtOdds(result.decimal_odds)}</span>
+              odds <span className="text-text">{fmtOdds(view.odds)}</span>
             </span>
             <span>
               edge{" "}
-              <span className={result.is_value ? "text-signal" : "text-text"}>
-                {result.edge >= 0 ? "+" : ""}
-                {(result.edge * 100).toFixed(1)}pt
+              <span className={view.isValue ? "text-signal" : "text-text"}>
+                {view.edge >= 0 ? "+" : ""}
+                {(view.edge * 100).toFixed(1)}pt
               </span>
             </span>
             <span>
               EV/unit{" "}
-              <span className={result.is_value ? "text-signal" : "text-text"}>
-                {result.ev_per_unit >= 0 ? "+" : ""}
-                {result.ev_per_unit.toFixed(3)}
+              <span className={view.isValue ? "text-signal" : "text-text"}>
+                {view.ev >= 0 ? "+" : ""}
+                {view.ev.toFixed(3)}
               </span>
             </span>
             <span>
-              {result.devigged ? "fair (de-vig)" : "implied (1-sided)"}{" "}
-              <span className="text-text">
-                {(result.fair_probability * 100).toFixed(0)}%
-              </span>
+              {view.devigged ? "fair (de-vig)" : "implied (1-sided)"}{" "}
+              <span className="text-text">{(view.fair * 100).toFixed(0)}%</span>
             </span>
             <span>
-              {result.suggested_stake !== null
-                ? `¼-Kelly ${result.suggested_stake.toFixed(2)}`
+              {view.stake !== null
+                ? `¼-Kelly ${view.stake.toFixed(2)}`
                 : "set bankroll"}
             </span>
           </div>
           <div className="mt-2 space-y-2">
-            {result.summary ? (
-              <p className="text-xs leading-relaxed text-text">{result.summary}</p>
+            {view.summary ? (
+              <p className="text-xs leading-relaxed text-text">{view.summary}</p>
             ) : (
               <div className="flex items-center gap-2">
                 <button
@@ -375,22 +450,22 @@ function ValueEditor({
               </div>
             )}
             <LogBet
-              suggestedStake={result.suggested_stake}
+              suggestedStake={view.stake}
               build={(stake) => ({
                 fixture_id: fixtureId,
                 scope: "player",
                 market,
-                selection: result.selection,
+                selection: view.selection,
                 player: row.player,
                 side,
                 line: row.line,
-                decimal_odds: result.decimal_odds,
+                decimal_odds: view.odds,
                 stake,
-                model_probability: result.model_probability,
-                fair_probability: result.fair_probability,
-                edge: result.edge,
-                ev_per_unit: result.ev_per_unit,
-                confidence: result.confidence,
+                model_probability: view.modelProb,
+                fair_probability: view.fair,
+                edge: view.edge,
+                ev_per_unit: view.ev,
+                confidence: view.confidence,
               })}
             />
           </div>

@@ -13,6 +13,7 @@ import { fmtOdds } from "@/lib/format";
 export function MarketEdges({ fixtureId }: { fixtureId: number }) {
   const [rows, setRows] = useState<ValueResult[]>([]);
   const [state, setState] = useState<"loading" | "done" | "error">("loading");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let stale = false;
@@ -30,32 +31,127 @@ export function MarketEdges({ fixtureId }: { fixtureId: number }) {
     return () => {
       stale = true;
     };
-  }, [fixtureId]);
+  }, [fixtureId, reloadKey]);
 
-  if (state === "loading")
-    return <p className="text-sm text-muted">Computing edges…</p>;
-  if (state === "error")
-    return <p className="text-sm text-negative">Could not compute edges.</p>;
-  if (rows.length === 0)
-    return (
-      <p className="text-sm text-muted">
-        No automatic edges yet — needs both de-vigged odds and national-team rates
-        for these teams. (Run <code className="font-mono text-signal">cli.py odds</code>{" "}
-        and <code className="font-mono text-signal">cli.py team-stats</code>.)
-      </p>
-    );
-
-  const note = rows[0].notes.find((n) => n.startsWith("team goal rates"));
+  const reload = () => setReloadKey((k) => k + 1);
+  const note = rows[0]?.notes.find((n) => n.startsWith("team goal rates"));
 
   return (
     <div>
-      {note && (
-        <p className="mb-3 font-mono text-[11px] text-muted">{note}</p>
+      {note && <p className="mb-3 font-mono text-[11px] text-muted">{note}</p>}
+
+      {state === "loading" && (
+        <p className="text-sm text-muted">Computing edges…</p>
       )}
-      <div className="space-y-3">
-        {rows.map((r, i) => (
-          <EdgeRow key={i} fixtureId={fixtureId} r={r} />
-        ))}
+      {state === "error" && (
+        <p className="text-sm text-negative">Could not compute edges.</p>
+      )}
+      {state === "done" && rows.length === 0 && (
+        <p className="text-sm text-muted">
+          No automatic edges yet — needs de-vigged odds and national-team rates.
+          Paddy Power doesn’t price WC totals via the feed, so enter a totals price
+          below to get its edge.
+        </p>
+      )}
+
+      {rows.length > 0 && (
+        <div className="space-y-3">
+          {rows.map((r, i) => (
+            <EdgeRow key={i} fixtureId={fixtureId} r={r} />
+          ))}
+        </div>
+      )}
+
+      <TotalsEntry fixtureId={fixtureId} onSaved={reload} />
+    </div>
+  );
+}
+
+function TotalsEntry({
+  fixtureId,
+  onSaved,
+}: {
+  fixtureId: number;
+  onSaved: () => void;
+}) {
+  const [line, setLine] = useState("2.5");
+  const [over, setOver] = useState("");
+  const [under, setUnder] = useState("");
+  const [state, setState] = useState<"idle" | "saving" | "error">("idle");
+
+  async function save() {
+    const l = parseFloat(line);
+    const o = parseFloat(over);
+    if (!l || !o || o <= 1) return;
+    setState("saving");
+    try {
+      await api.addManualOdds({
+        fixture_id: fixtureId,
+        market: "totals",
+        selection: "Over",
+        price_decimal: o,
+        line: l,
+      });
+      const u = parseFloat(under);
+      if (u && u > 1) {
+        await api.addManualOdds({
+          fixture_id: fixtureId,
+          market: "totals",
+          selection: "Under",
+          price_decimal: u,
+          line: l,
+        });
+      }
+      setOver("");
+      setUnder("");
+      setState("idle");
+      onSaved();
+    } catch {
+      setState("error");
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t rule pt-3">
+      <div className="mb-1.5 font-mono text-[10px] uppercase tracking-widest text-muted">
+        Add Paddy Power total goals price
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="font-mono text-[11px] text-muted">
+          line{" "}
+          <input
+            value={line}
+            onChange={(e) => setLine(e.target.value)}
+            inputMode="decimal"
+            className="w-14 border rule bg-base px-1.5 py-0.5 font-mono text-[11px] text-text"
+          />
+        </label>
+        <input
+          value={over}
+          onChange={(e) => setOver(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+          placeholder="Over price"
+          inputMode="decimal"
+          className="w-24 border rule bg-base px-1.5 py-0.5 font-mono text-[11px] text-text placeholder:text-muted"
+        />
+        <input
+          value={under}
+          onChange={(e) => setUnder(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+          placeholder="Under (de-vig)"
+          inputMode="decimal"
+          className="w-28 border rule bg-base px-1.5 py-0.5 font-mono text-[11px] text-text placeholder:text-muted"
+        />
+        <button
+          onClick={save}
+          disabled={state === "saving"}
+          className="border rule px-3 py-0.5 font-mono text-[10px] uppercase tracking-wide text-signal row-hover disabled:opacity-50"
+        >
+          {state === "saving" ? "Saving…" : "Add + edge"}
+        </button>
+        {state === "error" && (
+          <span className="font-mono text-[10px] text-negative">failed</span>
+        )}
       </div>
     </div>
   );

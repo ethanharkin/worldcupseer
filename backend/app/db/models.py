@@ -382,3 +382,9 @@ class Bet(Base):
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     profit: Mapped[float | None] = mapped_column(Float)  # net units: win=stake*(odds-1), lost=-stake, void=0
     note: Mapped[str | None] = mapped_column(Text)
+
+    # Closing line value: the market's sharpest (latest) read vs the price we took.
+    # Beating the close consistently is the strongest signal of a real edge.
+    closing_odds: Mapped[float | None] = mapped_column(Float)
+    closing_fair_probability: Mapped[float | None] = mapped_column(Float)
+    clv: Mapped[float | None] = mapped_column(Float)  # decimal_odds/closing_odds - 1

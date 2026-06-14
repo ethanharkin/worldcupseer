@@ -44,6 +44,16 @@ export function BetLog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  async function captureClosing() {
+    setBusy(true);
+    try {
+      await api.captureClosing();
+      load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function settle(id: number, result: "won" | "lost" | "void" | "open") {
     await api.settleBet(id, result);
     load();
@@ -72,11 +82,19 @@ export function BetLog({ onClose }: { onClose: () => void }) {
           </h2>
           <div className="flex items-center gap-2">
             <button
+              onClick={captureClosing}
+              disabled={busy}
+              className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover disabled:opacity-50"
+              title="Snapshot current de-vigged prices as the closing line and compute CLV"
+            >
+              Capture closing
+            </button>
+            <button
               onClick={settleAuto}
               disabled={busy}
               className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-signal row-hover disabled:opacity-50"
             >
-              {busy ? "Settling…" : "Settle finished"}
+              {busy ? "Working…" : "Settle finished"}
             </button>
             <button
               onClick={onClose}
@@ -114,6 +132,7 @@ export function BetLog({ onClose }: { onClose: () => void }) {
                     <th className="px-2 py-2 font-medium text-right">Stake</th>
                     <th className="px-2 py-2 font-medium">Status</th>
                     <th className="px-2 py-2 font-medium text-right">P/L</th>
+                    <th className="px-2 py-2 font-medium text-right">CLV</th>
                     <th className="px-2 py-2 font-medium" />
                   </tr>
                 </thead>
@@ -161,6 +180,11 @@ function SummaryRow({ s }: { s: BetSummary }) {
       <Metric label="Record" value={`${s.won}-${s.lost}${s.void ? `-${s.void}` : ""}`} />
       <Metric label="Staked (u)" value={s.staked.toFixed(2)} />
       <Metric label="Open" value={String(s.open)} />
+      <Metric
+        label={`Avg CLV (${s.clv_n})`}
+        value={s.avg_clv !== null ? `${s.avg_clv >= 0 ? "+" : ""}${(s.avg_clv * 100).toFixed(1)}%` : "—"}
+        cls={s.avg_clv !== null && s.avg_clv > 0 ? "text-signal" : s.avg_clv !== null && s.avg_clv < 0 ? "text-negative" : "text-text"}
+      />
       {s.avg_model_prob !== null && s.hit_rate !== null && (
         <div className="col-span-2 md:col-span-6">
           <span className="text-[10px] uppercase tracking-wide text-muted">
@@ -220,6 +244,14 @@ function BetRow({
       <td className={`px-2 py-1.5 ${statusClass(b.status)}`}>{b.status}</td>
       <td className={`px-2 py-1.5 text-right ${statusClass(b.status)}`}>
         {b.profit !== null ? `${b.profit >= 0 ? "+" : ""}${b.profit.toFixed(2)}` : "—"}
+      </td>
+      <td
+        className={`px-2 py-1.5 text-right ${
+          b.clv === null ? "text-muted" : b.clv > 0 ? "text-signal" : b.clv < 0 ? "text-negative" : "text-text"
+        }`}
+        title={b.closing_odds !== null ? `closing ${b.closing_odds}` : "no closing line captured"}
+      >
+        {b.clv !== null ? `${b.clv >= 0 ? "+" : ""}${(b.clv * 100).toFixed(1)}%` : "—"}
       </td>
       <td className="px-2 py-1.5 text-right">
         <div className="flex justify-end gap-1">

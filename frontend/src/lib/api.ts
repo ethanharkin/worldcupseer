@@ -181,6 +181,9 @@ export interface Bet {
   settled_at: string | null;
   profit: number | null;
   note: string | null;
+  closing_odds: number | null;
+  closing_fair_probability: number | null;
+  clv: number | null;
 }
 
 export interface BetSummary {
@@ -195,6 +198,8 @@ export interface BetSummary {
   hit_rate: number | null;
   avg_model_prob: number | null;
   avg_edge: number | null;
+  avg_clv: number | null;
+  clv_n: number;
 }
 
 export interface BetLog {
@@ -219,6 +224,17 @@ export interface DeviggedMarket {
   outcomes: DeviggedOutcome[];
 }
 
+export interface SavedPrice {
+  over_odds: number;
+  under_odds: number | null;
+  edge: number;
+  ev_per_unit: number;
+  is_value: boolean;
+  fair_probability: number;
+  devigged: boolean;
+  suggested_stake: number | null;
+}
+
 export interface PlayerPropEntry {
   player: string;
   position: string | null;
@@ -227,6 +243,7 @@ export interface PlayerPropEntry {
   line: number | null;
   exp_minutes: number | null;
   minutes_basis: string | null;
+  saved: SavedPrice | null;
 }
 
 export interface TeamPlayerBoard {
@@ -379,11 +396,47 @@ export const api = {
     if (params.explain) q.set("explain", "true");
     return getJSON<ValueResult>(`/api/value/player?${q.toString()}`);
   },
+  addManualOdds: (body: {
+    fixture_id: number;
+    market: string;
+    selection: string;
+    price_decimal: number;
+    line?: number | null;
+    bookmaker?: string;
+  }) => sendJSON<unknown>("/api/odds/manual", "POST", body),
+  savePlayerOdds: (
+    fixtureId: number,
+    body: {
+      player: string;
+      side: "home" | "away";
+      market: string;
+      line?: number | null;
+      over_odds: number;
+      under_odds?: number | null;
+    },
+  ) => sendJSON<unknown>(`/api/fixtures/${fixtureId}/player-odds`, "POST", body),
+  clearPlayerOdds: (
+    fixtureId: number,
+    params: { player: string; market: string; line?: number | null },
+  ) => {
+    const q = new URLSearchParams({ player: params.player, market: params.market });
+    if (params.line !== null && params.line !== undefined)
+      q.set("line", String(params.line));
+    return sendJSON<unknown>(
+      `/api/fixtures/${fixtureId}/player-odds?${q.toString()}`,
+      "DELETE",
+    );
+  },
   createBet: (body: BetCreate) => sendJSON<Bet>("/api/bets", "POST", body),
   listBets: () => getJSON<BetLog>("/api/bets"),
   settleAuto: () =>
     sendJSON<{ settled: number; skipped: number; open_before: number }>(
       "/api/bets/settle-auto",
+      "POST",
+    ),
+  captureClosing: () =>
+    sendJSON<{ captured: number; total: number }>(
+      "/api/bets/capture-closing",
       "POST",
     ),
   settleBet: (id: number, result: "won" | "lost" | "void" | "open") =>

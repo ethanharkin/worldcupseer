@@ -459,6 +459,38 @@ def fixture_player_value(
     return sc.ValueOut(**a.__dict__)
 
 
+@router.post("/fixtures/{fixture_id}/player-odds", response_model=dict)
+def save_player_odds(
+    fixture_id: int, body: sc.PlayerOddsIn, session: Session = Depends(get_session)
+) -> dict:
+    """Persist a hand-entered Paddy Power player-prop price so the board shows its
+    edge on reload (the feed doesn't carry props)."""
+    from app.services.props_service import save_player_prop_price
+
+    save_player_prop_price(
+        session, fixture_id=fixture_id, player=body.player, market=body.market,
+        line=body.line, over_odds=body.over_odds, under_odds=body.under_odds,
+    )
+    return {"saved": True}
+
+
+@router.delete("/fixtures/{fixture_id}/player-odds", response_model=dict)
+def clear_player_odds(
+    fixture_id: int,
+    player: str = Query(...),
+    market: str = Query(...),
+    line: float | None = Query(None),
+    session: Session = Depends(get_session),
+) -> dict:
+    """Remove a saved player-prop price."""
+    from app.services.props_service import clear_player_prop_price
+
+    clear_player_prop_price(
+        session, fixture_id=fixture_id, player=player, market=market, line=line
+    )
+    return {"cleared": True}
+
+
 @router.get("/fixtures/{fixture_id}/player-board", response_model=sc.PlayerBoardOut | None)
 def fixture_player_board(
     fixture_id: int, session: Session = Depends(get_session)
@@ -591,6 +623,15 @@ def settle_auto(session: Session = Depends(get_session)) -> dict:
     from app.services.bets_service import settle_open_match_bets
 
     return settle_open_match_bets(session)
+
+
+@router.post("/bets/capture-closing", response_model=dict)
+def capture_closing(session: Session = Depends(get_session)) -> dict:
+    """Snapshot current de-vigged prices as the closing line and compute CLV per
+    bet. Re-runnable; best run near each kickoff for the true close."""
+    from app.services.bets_service import capture_closing_lines
+
+    return capture_closing_lines(session)
 
 
 @router.post("/bets/{bet_id}/settle", response_model=sc.BetOut)

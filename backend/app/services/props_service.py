@@ -7,10 +7,11 @@ insufficient results) — never a fabricated number.
 
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Fixture, Player, PlayerRate, TeamRate
+from app.config import get_settings
+from app.db.models import Fixture, OddsSnapshot, Player, PlayerRate, TeamRate
 from app.models.context import MatchSetup, OpponentForm, PlayerForm
 from app.models.corners import TeamCornerForm, match_corners_prop, team_corners_prop
 from app.models.discipline import player_card_prop, player_fouls_prop
@@ -18,9 +19,121 @@ from app.models.factors import compute_baselines
 from app.models.goals import anytime_assist, anytime_goalscorer
 from app.models.shots import shots_prop, sot_prop
 from app.models.shrinkage import apply_shrinkage, compute_player_baselines
+from app.models.value import assess_value, devig_two_way
 from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key
 from app.services.freshness import freshness_for
+
+# Player-prop manual prices are stored as OddsSnapshot rows; the complement (Under/
+# No) shares the market+line so we mark it with a suffix on the selection.
+PLAYER_UNDER_SUFFIX = " (under)"
+
+
+def _line_key(line):
+    return round(line, 3) if line is not None else None
+
+
+def _player_staking() -> dict:
+    s = get_settings()
+    return {
+        "kelly_multiplier": s.kelly_fraction,
+        "bankroll": s.bankroll if s.bankroll > 0 else None,
+        "max_stake": s.max_stake if s.max_stake > 0 else None,
+    }
+
+
+def save_player_prop_price(
+    session: Session, *, fixture_id: int, player: str, market: str,
+    line: float | None, over_odds: float, under_odds: float | None = None,
+) -> None:
+    """Persist a hand-entered Paddy Power player-prop price so the board shows its
+    edge on reload. Replaces any prior price for the same player/market/line."""
+    over_sel, under_sel = player, player + PLAYER_UNDER_SUFFIX
+    line_cond = OddsSnapshot.line.is_(None) if line is None else OddsSnapshot.line == line
+    session.execute(
+        delete(OddsSnapshot).where(
+            OddsSnapshot.fixture_id == fixture_id,
+            OddsSnapshot.market == market,
+            OddsSnapshot.selection.in_([over_sel, under_sel]),
+            line_cond,
+        )
+    )
+    session.add(OddsSnapshot(
+        fixture_id=fixture_id, bookmaker="paddypower", market=market,
+        selection=over_sel, line=line, price_decimal=over_odds,
+        is_manual=True, source="manual",
+    ))
+    if under_odds:
+        session.add(OddsSnapshot(
+            fixture_id=fixture_id, bookmaker="paddypower", market=market,
+            selection=under_sel, line=line, price_decimal=under_odds,
+            is_manual=True, source="manual",
+        ))
+    session.commit()
+
+
+def clear_player_prop_price(
+    session: Session, *, fixture_id: int, player: str, market: str, line: float | None
+) -> None:
+    line_cond = OddsSnapshot.line.is_(None) if line is None else OddsSnapshot.line == line
+    session.execute(
+        delete(OddsSnapshot).where(
+            OddsSnapshot.fixture_id == fixture_id,
+            OddsSnapshot.market == market,
+            OddsSnapshot.selection.in_([player, player + PLAYER_UNDER_SUFFIX]),
+            line_cond,
+        )
+    )
+    session.commit()
+
+
+def _player_prop_prices(session: Session, fixture_id: int) -> dict:
+    """Lookup of saved manual prices for a fixture, keyed (market, player, line) ->
+    {'over': float, 'under': float|None}. Keeps the latest price per selection."""
+    rows = list(
+        session.execute(
+            select(OddsSnapshot).where(
+                OddsSnapshot.fixture_id == fixture_id, OddsSnapshot.is_manual.is_(True)
+            )
+        ).scalars()
+    )
+    latest: dict[tuple, OddsSnapshot] = {}
+    for r in rows:
+        k = (r.market, r.selection, _line_key(r.line))
+        cur = latest.get(k)
+        if cur is None or r.fetched_at >= cur.fetched_at:
+            latest[k] = r
+    out: dict[tuple, dict] = {}
+    for r in latest.values():
+        sel, side = r.selection, "over"
+        if sel.endswith(PLAYER_UNDER_SUFFIX):
+            sel, side = sel[: -len(PLAYER_UNDER_SUFFIX)], "under"
+        out.setdefault((r.market, sel, _line_key(r.line)), {})[side] = r.price_decimal
+    return out
+
+
+def _saved_value(prop, saved: dict) -> dict | None:
+    """Assess a prop against a saved price — the same numbers the inline editor
+    produces, so a reloaded board shows the identical edge."""
+    over = saved.get("over")
+    if over is None:
+        return None
+    under = saved.get("under")
+    fair = overround = None
+    if under:
+        fair, _u, overround = devig_two_way(over, under)
+    a = assess_value(
+        market=prop.market, selection=prop.selection,
+        model_probability=prop.probability, decimal_odds=over,
+        bookmaker="paddypower", line=prop.line, fair_probability=fair,
+        overround=overround, confidence=prop.confidence, **_player_staking(),
+    )
+    return {
+        "over_odds": over, "under_odds": under, "edge": a.edge,
+        "ev_per_unit": a.ev_per_unit, "is_value": a.is_value,
+        "fair_probability": a.fair_probability, "devigged": a.devigged,
+        "suggested_stake": a.suggested_stake,
+    }
 
 # Player-rate source preference: fresh club-season form (FBref) over WC2022 floor.
 _PLAYER_SOURCE_RANK = {"fbref": 3, "api-football": 2, "statsbomb": 1}
@@ -369,6 +482,8 @@ def fixture_player_props(
     if fx is None or fx.home_team is None or fx.away_team is None:
         return None
 
+    prices = _player_prop_prices(session, fixture_id)
+
     def board_for(team, opponent_team) -> dict:
         players = session.execute(
             select(Player).where(Player.team_id == team.id)
@@ -400,10 +515,14 @@ def fixture_player_props(
 
             def add(key: str, prop) -> None:
                 if prop and not prop.insufficient and prop.probability is not None:
-                    lists[key].append({
+                    entry = {
                         **base, "line": prop.line,
                         "probability": prop.probability, "confidence": prop.confidence,
-                    })
+                    }
+                    saved = prices.get((prop.market, pl.name, _line_key(prop.line)))
+                    if saved:
+                        entry["saved"] = _saved_value(prop, saved)
+                    lists[key].append(entry)
 
             add("scorers", _pick(props, "anytime_goalscorer"))
             add("assists", _pick(props, "anytime_assist"))

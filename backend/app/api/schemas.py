@@ -149,6 +149,17 @@ class DeviggedMarketOut(BaseModel):
     outcomes: list[DeviggedOutcomeOut]
 
 
+class SavedPriceOut(BaseModel):
+    over_odds: float
+    under_odds: float | None = None
+    edge: float
+    ev_per_unit: float
+    is_value: bool
+    fair_probability: float
+    devigged: bool
+    suggested_stake: float | None = None
+
+
 class PlayerPropEntry(BaseModel):
     player: str
     position: str | None = None
@@ -157,6 +168,16 @@ class PlayerPropEntry(BaseModel):
     line: float | None = None
     exp_minutes: float | None = None
     minutes_basis: str | None = None
+    saved: SavedPriceOut | None = None
+
+
+class PlayerOddsIn(BaseModel):
+    player: str
+    side: str  # home | away
+    market: str
+    line: float | None = None
+    over_odds: float
+    under_odds: float | None = None
 
 
 class TeamPlayerBoard(BaseModel):
@@ -320,6 +341,9 @@ class BetOut(BaseModel):
     settled_at: datetime | None
     profit: float | None
     note: str | None
+    closing_odds: float | None = None
+    closing_fair_probability: float | None = None
+    clv: float | None = None
 
     model_config = {"from_attributes": True}
 
@@ -336,6 +360,8 @@ class BetSummaryOut(BaseModel):
     hit_rate: float | None
     avg_model_prob: float | None
     avg_edge: float | None
+    avg_clv: float | None = None
+    clv_n: int = 0
 
 
 class BetLogOut(BaseModel):

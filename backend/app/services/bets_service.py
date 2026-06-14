@@ -159,6 +159,64 @@ def settle_open_match_bets(session: Session) -> dict:
     return {"settled": settled, "skipped": skipped, "open_before": len(open_bets)}
 
 
+def capture_closing_lines(session: Session) -> dict:
+    """Snapshot the current (closing) de-vigged price for each bet's market and
+    compute CLV = your_odds / closing_odds − 1 (positive = you beat the close).
+
+    Match markets read the live de-vigged market; player props use the latest saved
+    manual price. Bets whose market has no current price are left untouched — CLV is
+    never fabricated. Re-runnable: call again near kickoff for the true closing line.
+    """
+    from app.services.props_service import _line_key, _player_prop_prices
+    from app.services.value_service import (
+        assess_fixture_markets,
+        assess_fixture_player_market,
+    )
+
+    bets = list(session.execute(select(Bet)).scalars())
+    market_cache: dict[int, list] = {}
+    captured = 0
+    for bet in bets:
+        if bet.fixture_id is None:
+            continue
+        closing_odds = closing_fair = None
+
+        if bet.scope == "match":
+            if bet.fixture_id not in market_cache:
+                market_cache[bet.fixture_id] = assess_fixture_markets(session, bet.fixture_id)
+            sel = name_key(bet.selection)
+            for a in market_cache[bet.fixture_id]:
+                if a.market != bet.market or name_key(a.selection) != sel:
+                    continue
+                if bet.line is not None and not (
+                    a.line is not None and abs(a.line - bet.line) < 1e-9
+                ):
+                    continue
+                closing_odds, closing_fair = a.decimal_odds, a.fair_probability
+                break
+        else:  # player prop — use the latest saved manual price as the close
+            saved = _player_prop_prices(session, bet.fixture_id).get(
+                (bet.market, bet.player, _line_key(bet.line))
+            )
+            if saved and saved.get("over") and bet.side in {"home", "away"}:
+                a = assess_fixture_player_market(
+                    session, bet.fixture_id, player=bet.player, side=bet.side,
+                    market=bet.market, over_odds=saved["over"],
+                    under_odds=saved.get("under"), line=bet.line,
+                )
+                if a is not None:
+                    closing_odds, closing_fair = a.decimal_odds, a.fair_probability
+
+        if closing_odds:
+            bet.closing_odds = closing_odds
+            bet.closing_fair_probability = closing_fair
+            bet.clv = round(bet.decimal_odds / closing_odds - 1.0, 4)
+            captured += 1
+    if captured:
+        session.commit()
+    return {"captured": captured, "total": len(bets)}
+
+
 def summary(bets: list[Bet]) -> dict:
     """Aggregate performance over a list of bets."""
     won = [b for b in bets if b.status == "won"]
@@ -181,6 +239,10 @@ def summary(bets: list[Bet]) -> dict:
         round(sum((b.edge or 0.0) for b in decided) / len(decided), 4)
         if decided else None
     )
+    with_clv = [b for b in bets if b.clv is not None]
+    avg_clv = (
+        round(sum(b.clv for b in with_clv) / len(with_clv), 4) if with_clv else None
+    )
     return {
         "n": len(bets),
         "open": len(open_bets),
@@ -193,4 +255,6 @@ def summary(bets: list[Bet]) -> dict:
         "hit_rate": hit_rate,
         "avg_model_prob": avg_model_prob,
         "avg_edge": avg_edge,
+        "avg_clv": avg_clv,
+        "clv_n": len(with_clv),
     }

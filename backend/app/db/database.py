@@ -55,6 +55,34 @@ def init_db() -> None:
     from app.db.models import Base
 
     Base.metadata.create_all(bind=engine)
+    _migrate_columns()
+
+
+# Columns added to existing tables after first release. create_all only creates
+# missing tables, not missing columns, so add them by hand (idempotent). A real
+# migration tool would be overkill for this single-user local store.
+_ADDED_COLUMNS = {
+    "bets": [
+        ("closing_odds", "FLOAT"),
+        ("closing_fair_probability", "FLOAT"),
+        ("clv", "FLOAT"),
+    ],
+}
+
+
+def _migrate_columns() -> None:
+    with engine.begin() as conn:
+        for table, cols in _ADDED_COLUMNS.items():
+            existing = {
+                row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+            }
+            if not existing:
+                continue  # table doesn't exist (create_all should have made it)
+            for name, decl in cols:
+                if name not in existing:
+                    conn.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {decl}"
+                    )
 
 
 @contextmanager
