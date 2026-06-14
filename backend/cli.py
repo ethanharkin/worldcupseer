@@ -234,6 +234,11 @@ def cmd_refresh_today(
                  lambda: odds_api.ingest_event_odds(session, key, window_hours=hours, markets=mlist))
         else:
             typer.echo("  odds: no World Cup sport key active")
+        # Live World Cup player stats (current-tournament national-role form),
+        # grows each matchday and is the most current player source.
+        step("WC2026 player stats", lambda: api_football.ingest_player_statistics(
+            session, league_id=get_settings().worldcup_league_id,
+            season=get_settings().worldcup_season, competition_label="WC2026"))
         if with_form:
             step("national-team form", lambda: api_football.ingest_team_form(session))
     typer.echo("Done. Reload the app to see updated edges.")
