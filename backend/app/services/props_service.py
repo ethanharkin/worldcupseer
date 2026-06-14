@@ -250,28 +250,36 @@ def _pick(props: list, market: str, line=None):
     return None
 
 
-def best_player_rate(session: Session, name_key_val: str | None) -> PlayerRate | None:
-    """Best player rate across sources for a name — freshest source, most minutes.
-
-    Exact name_key first, then an all-tokens-contained fuzzy match (squad names from
-    API-Football often differ in word order / extra names from FBref/StatsBomb).
-    """
+def _candidate_rates(
+    session: Session, name_key_val: str | None, source: str | None = None
+) -> list[PlayerRate]:
+    """Player rates matching a name — exact name_key first, then all-tokens-contained
+    fuzzy (squad names are often 'A. Surname' vs full names in the rate sources).
+    Optionally restricted to one source."""
     if not name_key_val:
-        return None
+        return []
+    base = select(PlayerRate)
+    if source:
+        base = base.where(PlayerRate.source == source)
     rows = session.execute(
-        select(PlayerRate).where(PlayerRate.name_key == name_key_val)
+        base.where(PlayerRate.name_key == name_key_val)
     ).scalars().all()
-    if not rows:
-        tokens = [t for t in name_key_val.split() if len(t) > 1]
-        if not tokens:
-            return None
-        stmt = select(PlayerRate)
-        for t in tokens:
-            stmt = stmt.where(PlayerRate.name_key.like(f"%{t}%"))
-        rows = session.execute(stmt).scalars().all()
+    if rows:
+        return rows
+    tokens = [t for t in name_key_val.split() if len(t) > 1]
+    if not tokens:
+        return []
+    stmt = base
+    for t in tokens:
+        stmt = stmt.where(PlayerRate.name_key.like(f"%{t}%"))
+    return session.execute(stmt).scalars().all()
+
+
+def best_player_rate(session: Session, name_key_val: str | None) -> PlayerRate | None:
+    """Best player rate across sources — freshest source, most minutes, tightest name."""
+    rows = _candidate_rates(session, name_key_val)
     if not rows:
         return None
-    # Freshest source, then most minutes, then tightest name (fewest extra tokens).
     return max(
         rows,
         key=lambda r: (
@@ -294,15 +302,10 @@ def expected_national_minutes(
     """
     if not name_key_val:
         return default, "assumed full match (no national appearance data)"
-    rows = session.execute(
-        select(PlayerRate).where(
-            PlayerRate.name_key == name_key_val,
-            PlayerRate.source == "api-football",
-            PlayerRate.minutes.is_not(None),
-            PlayerRate.matches.is_not(None),
-        )
-    ).scalars().all()
-    rows = [r for r in rows if (r.matches or 0) > 0]
+    rows = [
+        r for r in _candidate_rates(session, name_key_val, source="api-football")
+        if (r.matches or 0) > 0 and r.minutes is not None
+    ]
     if not rows:
         return default, "assumed full match (no national appearance data)"
     r = max(rows, key=lambda x: x.matches or 0)
