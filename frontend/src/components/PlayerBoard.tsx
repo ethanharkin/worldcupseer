@@ -14,14 +14,21 @@ export function PlayerBoard({ fixtureId }: { fixtureId: number }) {
   const [state, setState] = useState<"loading" | "done" | "error">("loading");
 
   useEffect(() => {
+    let stale = false;
     setState("loading");
     api
       .playerBoard(fixtureId)
       .then((b) => {
+        if (stale) return;
         setBoard(b);
         setState("done");
       })
-      .catch(() => setState("error"));
+      .catch(() => {
+        if (!stale) setState("error");
+      });
+    return () => {
+      stale = true;
+    };
   }, [fixtureId]);
 
   if (state === "loading")

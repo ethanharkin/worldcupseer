@@ -15,14 +15,21 @@ export function ModelBoard({ fixtureId }: { fixtureId: number }) {
   const [state, setState] = useState<"loading" | "done" | "error">("loading");
 
   useEffect(() => {
+    let stale = false;
     setState("loading");
     api
       .modelBoard(fixtureId)
       .then((b) => {
+        if (stale) return;
         setBoard(b);
         setState("done");
       })
-      .catch(() => setState("error"));
+      .catch(() => {
+        if (!stale) setState("error");
+      });
+    return () => {
+      stale = true;
+    };
   }, [fixtureId]);
 
   if (state === "loading")

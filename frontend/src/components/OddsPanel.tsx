@@ -14,14 +14,21 @@ export function OddsPanel({ fixtureId }: { fixtureId: number }) {
   const [state, setState] = useState<"loading" | "done" | "error">("loading");
 
   useEffect(() => {
+    let stale = false;
     setState("loading");
     api
       .deviggedOdds(fixtureId)
       .then((m) => {
+        if (stale) return;
         setMarkets(m);
         setState("done");
       })
-      .catch(() => setState("error"));
+      .catch(() => {
+        if (!stale) setState("error");
+      });
+    return () => {
+      stale = true;
+    };
   }, [fixtureId]);
 
   if (state === "loading") return <p className="text-sm text-muted">Loading odds…</p>;
