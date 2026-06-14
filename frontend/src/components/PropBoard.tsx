@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api, type Prop, type ValueResult } from "@/lib/api";
 import { EdgeMeter } from "@/components/EdgeMeter";
-import { confidenceClass, fmtNum } from "@/lib/format";
+import { confidenceClass, fmtNum, fmtOdds } from "@/lib/format";
 
 /**
  * Prop board + value workbench. Search a player, see model probabilities for
@@ -207,7 +207,7 @@ function ValueWorkbench({
           <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1 font-mono text-xs md:grid-cols-4">
             <Stat label="Edge" value={`${result.edge >= 0 ? "+" : ""}${(result.edge * 100).toFixed(1)}pt`} accent={result.is_value} />
             <Stat label="EV/unit" value={`${result.ev_per_unit >= 0 ? "+" : ""}${result.ev_per_unit.toFixed(3)}`} accent={result.is_value} />
-            <Stat label="PP odds" value={result.decimal_odds.toFixed(2)} />
+            <Stat label="PP odds" value={fmtOdds(result.decimal_odds)} />
             <Stat
               label="¼-Kelly stake"
               value={result.suggested_stake !== null ? result.suggested_stake.toFixed(2) : "set bankroll"}

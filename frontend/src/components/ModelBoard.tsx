@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type ModelBoard as Board } from "@/lib/api";
-import { fmtNum } from "@/lib/format";
+import { fmtOdds } from "@/lib/format";
 
 /**
  * Model probabilities (+ fair decimal odds) for the main match markets — 1X2,
@@ -92,7 +92,7 @@ export function ModelBoard({ fixtureId }: { fixtureId: number }) {
                         {(r.probability * 100).toFixed(1)}%
                       </td>
                       <td className="px-3 py-1.5 text-right text-muted">
-                        @{fmtNum(r.fair_odds, 2)}
+                        @{fmtOdds(r.fair_odds)}
                       </td>
                     </tr>
                   ))}

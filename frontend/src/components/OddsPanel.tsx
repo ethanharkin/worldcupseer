@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type DeviggedMarket } from "@/lib/api";
-import { fmtNum } from "@/lib/format";
+import { fmtNum, fmtOdds } from "@/lib/format";
 
 /**
  * Ingested bookmaker odds for a fixture, de-vigged into fair probabilities.
@@ -63,7 +63,7 @@ export function OddsPanel({ fixtureId }: { fixtureId: number }) {
               {m.outcomes.map((o, j) => (
                 <tr key={j} className="border-b rule last:border-b-0">
                   <td className="px-3 py-1.5 text-text">{o.selection}</td>
-                  <td className="px-3 py-1.5 text-right text-muted">{o.price_decimal}</td>
+                  <td className="px-3 py-1.5 text-right text-muted">{fmtOdds(o.price_decimal)}</td>
                   <td className="px-3 py-1.5 text-right text-muted">
                     impl {fmtNum(o.implied, 3)}
                   </td>

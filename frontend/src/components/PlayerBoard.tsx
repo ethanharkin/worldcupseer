@@ -8,7 +8,7 @@ import {
   type PlayerPropEntry,
   type ValueResult,
 } from "@/lib/api";
-import { confidenceClass } from "@/lib/format";
+import { confidenceClass, fmtOdds } from "@/lib/format";
 
 /**
  * Per-team player predictions for a fixture: who's most likely to score and to
@@ -304,6 +304,9 @@ function ValueEditor({
       {result && (
         <div className="mt-2">
           <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
+            <span>
+              odds <span className="text-text">{fmtOdds(result.decimal_odds)}</span>
+            </span>
             <span>
               edge{" "}
               <span className={result.is_value ? "text-signal" : "text-text"}>

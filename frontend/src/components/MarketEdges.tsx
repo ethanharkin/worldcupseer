@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, type ValueResult } from "@/lib/api";
 import { EdgeMeter } from "@/components/EdgeMeter";
+import { fmtOdds } from "@/lib/format";
 
 /**
  * Automatic match-market edges: the model probability (from national-team rates)
@@ -79,7 +80,7 @@ function EdgeRow({ fixtureId, r }: { fixtureId: number; r: ValueResult }) {
       <div className="mb-2 flex items-baseline justify-between font-mono text-xs">
         <span className="text-text">{r.selection}</span>
         <span className="text-muted">
-          PP {r.decimal_odds} ·{" "}
+          PP {fmtOdds(r.decimal_odds)} ·{" "}
           <span className={r.is_value ? "text-signal" : "text-negative"}>
             {r.is_value ? "VALUE" : "no value"}
           </span>
