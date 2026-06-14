@@ -1,13 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type PlayerBoard as Board, type TeamPlayerBoard, type PlayerPropEntry } from "@/lib/api";
+import {
+  api,
+  type PlayerBoard as Board,
+  type TeamPlayerBoard,
+  type PlayerPropEntry,
+  type ValueResult,
+} from "@/lib/api";
 import { confidenceClass } from "@/lib/format";
 
 /**
  * Per-team player predictions for a fixture: who's most likely to score and to
- * commit fouls (opponent-adjusted), ranked. The richer player-vs-player duel
- * elevation (Duel Cards) needs published lineups; this works off squads + rates.
+ * commit fouls (opponent-adjusted), ranked. Click a row to enter the Paddy Power
+ * price inline and see edge / EV / a conservative Kelly stake — the same model
+ * probability shown on the row, never a second figure. The amber signal appears
+ * only on real +EV.
  */
 export function PlayerBoard({ fixtureId }: { fixtureId: number }) {
   const [board, setBoard] = useState<Board | null>(null);
@@ -46,28 +54,71 @@ export function PlayerBoard({ fixtureId }: { fixtureId: number }) {
   return (
     <div>
       <p className="mb-2 font-mono text-[11px] text-muted">{board.source_note}</p>
+      <p className="mb-2 font-mono text-[11px] text-muted">
+        Click a player to enter the Paddy Power price and flag value.
+      </p>
       <div className="grid gap-4 md:grid-cols-2">
-        <TeamColumn board={board.home} />
-        <TeamColumn board={board.away} />
+        <TeamColumn board={board.home} side="home" fixtureId={fixtureId} />
+        <TeamColumn board={board.away} side="away" fixtureId={fixtureId} />
       </div>
     </div>
   );
 }
 
-function TeamColumn({ board }: { board: TeamPlayerBoard }) {
+function TeamColumn({
+  board,
+  side,
+  fixtureId,
+}: {
+  board: TeamPlayerBoard;
+  side: "home" | "away";
+  fixtureId: number;
+}) {
   return (
     <div className="border rule">
       <div className="border-b rule px-3 py-1.5 font-display text-sm font-semibold text-text">
         {board.team}
       </div>
-      <List title="Anytime scorer" rows={board.scorers} />
-      <List title="Fouls Over 1.5" rows={board.foulers} />
-      <List title="To be carded" rows={board.cards} />
+      <List
+        title="Anytime scorer"
+        rows={board.scorers}
+        market="anytime_goalscorer"
+        side={side}
+        fixtureId={fixtureId}
+      />
+      <List
+        title="Fouls Over 1.5"
+        rows={board.foulers}
+        market="player_fouls"
+        side={side}
+        fixtureId={fixtureId}
+      />
+      <List
+        title="To be carded"
+        rows={board.cards}
+        market="player_card"
+        side={side}
+        fixtureId={fixtureId}
+      />
     </div>
   );
 }
 
-function List({ title, rows }: { title: string; rows: PlayerPropEntry[] }) {
+function List({
+  title,
+  rows,
+  market,
+  side,
+  fixtureId,
+}: {
+  title: string;
+  rows: PlayerPropEntry[];
+  market: string;
+  side: "home" | "away";
+  fixtureId: number;
+}) {
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+
   if (rows.length === 0)
     return (
       <div className="border-b rule px-3 py-2 last:border-b-0">
@@ -84,23 +135,223 @@ function List({ title, rows }: { title: string; rows: PlayerPropEntry[] }) {
       </div>
       <table className="w-full border-collapse font-mono text-xs">
         <tbody>
-          {rows.slice(0, 6).map((r, i) => (
-            <tr key={i} className="row-hover" title={r.minutes_basis ?? ""}>
-              <td className="px-3 py-1 text-text">{r.player}</td>
-              <td className="px-3 py-1 text-right text-muted">{r.position ?? ""}</td>
-              <td className="px-3 py-1 text-right text-muted">
-                {r.exp_minutes !== null ? `${Math.round(r.exp_minutes)}'` : ""}
-              </td>
-              <td className="px-3 py-1 text-right text-text">
-                {(r.probability * 100).toFixed(0)}%
-              </td>
-              <td className={`px-3 py-1 text-right ${confidenceClass(r.confidence)}`}>
-                {r.confidence[0]}
-              </td>
-            </tr>
-          ))}
+          {rows.slice(0, 6).map((r, i) => {
+            const open = openIdx === i;
+            return (
+              <RowGroup
+                key={i}
+                row={r}
+                open={open}
+                onToggle={() => setOpenIdx(open ? null : i)}
+                market={market}
+                side={side}
+                fixtureId={fixtureId}
+              />
+            );
+          })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function RowGroup({
+  row,
+  open,
+  onToggle,
+  market,
+  side,
+  fixtureId,
+}: {
+  row: PlayerPropEntry;
+  open: boolean;
+  onToggle: () => void;
+  market: string;
+  side: "home" | "away";
+  fixtureId: number;
+}) {
+  return (
+    <>
+      <tr
+        className={`row-hover cursor-pointer ${open ? "bg-surface" : ""}`}
+        title={row.minutes_basis ?? ""}
+        onClick={onToggle}
+      >
+        <td className="px-3 py-1 text-text">{row.player}</td>
+        <td className="px-3 py-1 text-right text-muted">{row.position ?? ""}</td>
+        <td className="px-3 py-1 text-right text-muted">
+          {row.exp_minutes !== null ? `${Math.round(row.exp_minutes)}'` : ""}
+        </td>
+        <td className="px-3 py-1 text-right text-text">
+          {(row.probability * 100).toFixed(0)}%
+        </td>
+        <td className={`px-3 py-1 text-right ${confidenceClass(row.confidence)}`}>
+          {row.confidence[0]}
+        </td>
+      </tr>
+      {open && (
+        <tr className="bg-surface">
+          <td colSpan={5} className="px-3 pb-3 pt-1">
+            <ValueEditor
+              fixtureId={fixtureId}
+              side={side}
+              market={market}
+              row={row}
+            />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function ValueEditor({
+  fixtureId,
+  side,
+  market,
+  row,
+}: {
+  fixtureId: number;
+  side: "home" | "away";
+  market: string;
+  row: PlayerPropEntry;
+}) {
+  const [over, setOver] = useState("");
+  const [under, setUnder] = useState("");
+  const [result, setResult] = useState<ValueResult | null>(null);
+  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+  const [exState, setExState] = useState<"idle" | "loading" | "error">("idle");
+
+  const callParams = (explain: boolean) => ({
+    player: row.player,
+    side,
+    market,
+    over_odds: parseFloat(over),
+    under_odds: under ? parseFloat(under) : undefined,
+    line: row.line ?? undefined,
+    explain,
+  });
+
+  function assess() {
+    const o = parseFloat(over);
+    if (!o || o <= 1) return;
+    setState("loading");
+    setResult(null);
+    api
+      .playerValue(fixtureId, callParams(false))
+      .then((r) => {
+        setResult(r);
+        setState("idle");
+      })
+      .catch(() => setState("error"));
+  }
+
+  function explain() {
+    if (!result) return;
+    setExState("loading");
+    api
+      .playerValue(fixtureId, callParams(true))
+      .then((r) => {
+        setResult(r);
+        setExState(r.summary ? "idle" : "error");
+      })
+      .catch(() => setExState("error"));
+  }
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={over}
+          onChange={(e) => setOver(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && assess()}
+          placeholder="PP price (Over/Yes)"
+          inputMode="decimal"
+          className="w-32 border rule bg-base px-2 py-1 font-mono text-xs text-text placeholder:text-muted"
+        />
+        <input
+          value={under}
+          onChange={(e) => setUnder(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && assess()}
+          placeholder="complement (de-vig)"
+          inputMode="decimal"
+          className="w-36 border rule bg-base px-2 py-1 font-mono text-xs text-text placeholder:text-muted"
+        />
+        <button
+          onClick={assess}
+          disabled={state === "loading"}
+          className="border rule px-3 py-1 font-mono text-xs text-signal row-hover disabled:opacity-50"
+        >
+          {state === "loading" ? "Assessing…" : "Assess"}
+        </button>
+        {result && (
+          <span
+            className={`font-mono text-[10px] uppercase tracking-wide ${
+              result.is_value ? "text-signal" : "text-negative"
+            }`}
+          >
+            {result.is_value ? "VALUE" : "no value"}
+          </span>
+        )}
+      </div>
+
+      {state === "error" && (
+        <p className="mt-2 font-mono text-[11px] text-negative">
+          Insufficient data for this player/market.
+        </p>
+      )}
+
+      {result && (
+        <div className="mt-2">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
+            <span>
+              edge{" "}
+              <span className={result.is_value ? "text-signal" : "text-text"}>
+                {result.edge >= 0 ? "+" : ""}
+                {(result.edge * 100).toFixed(1)}pt
+              </span>
+            </span>
+            <span>
+              EV/unit{" "}
+              <span className={result.is_value ? "text-signal" : "text-text"}>
+                {result.ev_per_unit >= 0 ? "+" : ""}
+                {result.ev_per_unit.toFixed(3)}
+              </span>
+            </span>
+            <span>
+              {result.devigged ? "fair (de-vig)" : "implied (1-sided)"}{" "}
+              <span className="text-text">
+                {(result.fair_probability * 100).toFixed(0)}%
+              </span>
+            </span>
+            <span>
+              {result.suggested_stake !== null
+                ? `¼-Kelly ${result.suggested_stake.toFixed(2)}`
+                : "set bankroll"}
+            </span>
+          </div>
+          <div className="mt-2">
+            {result.summary ? (
+              <p className="text-xs leading-relaxed text-text">{result.summary}</p>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={explain}
+                  disabled={exState === "loading"}
+                  className="border rule px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide row-hover text-muted disabled:opacity-50"
+                >
+                  {exState === "loading" ? "Asking Claude…" : "Explain ▸"}
+                </button>
+                {exState === "error" && (
+                  <span className="font-mono text-[10px] text-negative">
+                    no write-up (set ANTHROPIC_API_KEY?)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -432,6 +432,33 @@ def fixture_market_explain(
     return sc.ValueOut(**a.__dict__)
 
 
+@router.get("/fixtures/{fixture_id}/player-value", response_model=sc.ValueOut)
+def fixture_player_value(
+    fixture_id: int,
+    player: str = Query(..., min_length=1, description="Player name as on the board"),
+    side: str = Query(..., pattern="^(home|away)$", description="Which team the player is on"),
+    market: str = Query(..., description="anytime_goalscorer | player_fouls | player_card"),
+    over_odds: float = Query(..., gt=1.0, description="Paddy Power price for the modelled side"),
+    under_odds: float | None = Query(None, gt=1.0, description="Complement, to de-vig"),
+    line: float | None = Query(None),
+    explain: bool = Query(False, description="Add a Claude write-up if a key is set"),
+    session: Session = Depends(get_session),
+) -> sc.ValueOut:
+    """Inline value for one player-prop row vs a hand-entered Paddy Power price.
+
+    Uses the same model probability shown on the player board (no second figure).
+    404 when the player/market has insufficient data — never a guessed number."""
+    from app.services.value_service import assess_fixture_player_market
+
+    a = assess_fixture_player_market(
+        session, fixture_id, player=player, side=side, market=market,
+        over_odds=over_odds, under_odds=under_odds, line=line, explain=explain,
+    )
+    if a is None:
+        raise HTTPException(404, "insufficient data for that player/market")
+    return sc.ValueOut(**a.__dict__)
+
+
 @router.get("/fixtures/{fixture_id}/player-board", response_model=sc.PlayerBoardOut | None)
 def fixture_player_board(
     fixture_id: int, session: Session = Depends(get_session)

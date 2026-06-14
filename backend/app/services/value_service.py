@@ -356,6 +356,73 @@ def explain_fixture_market(
     return None
 
 
+def assess_fixture_player_market(
+    session: Session,
+    fixture_id: int,
+    *,
+    player: str,
+    side: str,
+    market: str,
+    over_odds: float,
+    under_odds: float | None = None,
+    line: float | None = None,
+    explain: bool = False,
+) -> ValueAssessment | None:
+    """Value for one player-prop row on the fixture player board vs a Paddy Power
+    price entered inline.
+
+    Resolves the player rate, opponent form and expected minutes the SAME way the
+    player board does (`best_player_rate` + merged opponent + national minutes), so
+    the model probability here is identical to the one shown on the row — never a
+    second, divergent figure. Returns None (insufficient) rather than guessing when
+    the rate/market isn't there.
+    """
+    from app.services.props_service import (
+        _merged_opponent_form,
+        best_player_rate,
+        expected_national_minutes,
+    )
+
+    fx = session.get(Fixture, fixture_id)
+    if fx is None or fx.home_team is None or fx.away_team is None:
+        return None
+    if side == "home":
+        opp = fx.away_team
+    elif side == "away":
+        opp = fx.home_team
+    else:
+        return None
+
+    nk = name_key(player)
+    pr = best_player_rate(session, nk)
+    if pr is None:
+        return None
+    opp_form = _merged_opponent_form(session, opp.id, opp.name)
+    em, _ = expected_national_minutes(session, nk, default=90.0)
+    props = player_props(
+        session, player_rate=pr, opponent_form=opp_form, expected_minutes=em,
+    )
+    prop = _find_prop(props, market, line)
+    if prop is None or prop.insufficient or prop.probability is None:
+        return None
+
+    fair = overround = None
+    if under_odds is not None:
+        fair, _fair_under, overround = devig_two_way(over_odds, under_odds)
+
+    a = assess_value(
+        market=market, selection=prop.selection, model_probability=prop.probability,
+        decimal_odds=over_odds, bookmaker="paddypower", line=prop.line,
+        fair_probability=fair, overround=overround, confidence=prop.confidence,
+        **_staking_kwargs(),
+    )
+    if explain:
+        from app.llm.summaries import summarize_value
+
+        a.summary = summarize_value(session, a, prop)
+    return a
+
+
 def fixture_model_board(session: Session, fixture_id: int) -> dict | None:
     """Model probabilities for the main match markets (1X2, total goals O/U, BTTS),
     from the form-based goal model, with fair decimal odds for manual comparison.

@@ -247,6 +247,32 @@ export const api = {
     getJSON<ModelBoard | null>(`/api/fixtures/${fixtureId}/model-board`),
   playerBoard: (fixtureId: number) =>
     getJSON<PlayerBoard | null>(`/api/fixtures/${fixtureId}/player-board`),
+  playerValue: (
+    fixtureId: number,
+    params: {
+      player: string;
+      side: "home" | "away";
+      market: string;
+      over_odds: number;
+      under_odds?: number | null;
+      line?: number | null;
+      explain?: boolean;
+    },
+  ) => {
+    const q = new URLSearchParams({
+      player: params.player,
+      side: params.side,
+      market: params.market,
+      over_odds: String(params.over_odds),
+    });
+    if (params.under_odds) q.set("under_odds", String(params.under_odds));
+    if (params.line !== null && params.line !== undefined)
+      q.set("line", String(params.line));
+    if (params.explain) q.set("explain", "true");
+    return getJSON<ValueResult>(
+      `/api/fixtures/${fixtureId}/player-value?${q.toString()}`,
+    );
+  },
   duels: (matchId: number) =>
     getJSON<Duel[]>(`/api/duels/statsbomb?match_id=${matchId}`),
   playerProps: (player: string, opponent?: string) => {
