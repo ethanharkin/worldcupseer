@@ -53,6 +53,31 @@ export function fmtOdds(decimal: number | null, dp = 2): string {
   return `${decimal.toFixed(dp)} (${toFraction(decimal)})`;
 }
 
+/** Parse an ISO timestamp as UTC even when it lacks a timezone suffix (the API
+ *  serializes kickoff_utc as "2026-06-14T23:00:00", which JS would treat as local). */
+function parseUtcMs(iso: string | null): number {
+  if (!iso) return NaN;
+  const hasTz = /[zZ]|[+-]\d\d:?\d\d$/.test(iso);
+  return new Date(hasTz ? iso : iso + "Z").getTime();
+}
+
+/** Match status for the rail. When kickoff has clearly passed but the stored
+ *  status is still "NS" (not started), the data is stale or the feed lags — so we
+ *  flag it as uncertain rather than asserting a wrong "not started". */
+export function displayStatus(
+  statusShort: string | null,
+  kickoffIso: string | null,
+): { text: string; stale: boolean } {
+  const s = statusShort ?? "";
+  if (s === "NS") {
+    const ko = parseUtcMs(kickoffIso);
+    if (!Number.isNaN(ko) && Date.now() > ko) {
+      return { text: "NS?", stale: true };
+    }
+  }
+  return { text: s, stale: false };
+}
+
 /** Tailwind text class for a freshness badge. */
 export function freshnessClass(f: Freshness): string {
   if (f.label === "unknown") return "text-muted";

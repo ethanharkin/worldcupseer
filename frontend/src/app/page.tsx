@@ -15,6 +15,7 @@ import { OddsPanel } from "@/components/OddsPanel";
 import { MarketEdges } from "@/components/MarketEdges";
 import { ModelBoard } from "@/components/ModelBoard";
 import { PlayerBoard } from "@/components/PlayerBoard";
+import { Glossary } from "@/components/Glossary";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -25,6 +26,7 @@ export default function Home() {
   const [view, setView] = useState<"live" | "wc2022">("live");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showGlossary, setShowGlossary] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -62,10 +64,20 @@ export default function Home() {
             value terminal · 2026
           </span>
         </div>
-        <span className="font-mono text-[11px] text-muted">
-          {status ? `v${status.version}` : ""}
-        </span>
+        <div className="flex items-baseline gap-3">
+          <button
+            onClick={() => setShowGlossary(true)}
+            className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover"
+          >
+            Glossary
+          </button>
+          <span className="font-mono text-[11px] text-muted">
+            {status ? `v${status.version}` : ""}
+          </span>
+        </div>
       </header>
+
+      {showGlossary && <Glossary onClose={() => setShowGlossary(false)} />}
 
       {status && <SourceBar sources={status.sources} />}
 

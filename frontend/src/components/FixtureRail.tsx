@@ -1,7 +1,7 @@
 "use client";
 
 import type { Fixture } from "@/lib/api";
-import { fmtKickoff } from "@/lib/format";
+import { fmtKickoff, displayStatus } from "@/lib/format";
 
 export function FixtureRail({
   fixtures,
@@ -30,6 +30,7 @@ export function FixtureRail({
     <ul className="divide-y rule">
       {fixtures.map((fx) => {
         const selected = fx.id === selectedId;
+        const status = displayStatus(fx.status_short, fx.kickoff_utc);
         return (
           <li key={fx.id}>
             <button
@@ -44,8 +45,17 @@ export function FixtureRail({
                   <span className="px-1 text-muted">v</span>
                   {fx.away_team?.name ?? "TBD"}
                 </span>
-                <span className="font-mono text-[11px] text-muted">
-                  {fx.status_short ?? ""}
+                <span
+                  className={`font-mono text-[11px] ${
+                    status.stale ? "text-negative" : "text-muted"
+                  }`}
+                  title={
+                    status.stale
+                      ? "Kickoff has passed but status is still 'not started' — data may be stale. Refresh with: cli.py fixtures"
+                      : undefined
+                  }
+                >
+                  {status.text}
                 </span>
               </div>
               <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-muted">
