@@ -56,7 +56,10 @@ frontend/src/
   components/          SourceBar, FixtureRail, DuelCards, PropBoard, EdgeMeter,
                        OddsPanel, MarketEdges, ModelBoard
   lib/{api,format}     typed API client + formatters
-scripts/               setup.ps1 / dev.ps1 (Windows one-command startup)
+scripts/               setup.ps1 / dev.ps1 (Windows one-command startup);
+                       refresh-fixtures.ps1 + schedule-fixtures.ps1 (Task
+                       Scheduler job: refresh fixture status/scores every 30 min
+                       via API-Football only — never the free-limited Odds API)
 data/                  local SQLite (gitignored) — at repo-root/data/worldcupseer.db
 ```
 
