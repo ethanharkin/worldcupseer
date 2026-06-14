@@ -231,6 +231,18 @@ export const api = {
     getJSON<DeviggedMarket[]>(`/api/fixtures/${fixtureId}/odds/devigged`),
   fixtureMarkets: (fixtureId: number) =>
     getJSON<ValueResult[]>(`/api/fixtures/${fixtureId}/value-markets`),
+  explainMarket: (
+    fixtureId: number,
+    market: string,
+    selection: string,
+    line?: number | null,
+  ) => {
+    const q = new URLSearchParams({ market, selection });
+    if (line !== null && line !== undefined) q.set("line", String(line));
+    return getJSON<ValueResult>(
+      `/api/fixtures/${fixtureId}/value-markets/explain?${q.toString()}`,
+    );
+  },
   modelBoard: (fixtureId: number) =>
     getJSON<ModelBoard | null>(`/api/fixtures/${fixtureId}/model-board`),
   playerBoard: (fixtureId: number) =>

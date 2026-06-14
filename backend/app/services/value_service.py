@@ -326,6 +326,36 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
     return results
 
 
+def explain_fixture_market(
+    session: Session,
+    fixture_id: int,
+    *,
+    market: str,
+    selection: str,
+    line: float | None = None,
+) -> ValueAssessment | None:
+    """Generate (and cache) an LLM write-up for one match-market edge, on demand.
+
+    Recomputes the exact same assessment shown in the value bar — so the prose is
+    grounded in the same numbers — then attaches the Claude summary. Returns the
+    assessment with `.summary` populated, or None if the market isn't found.
+    `summary` stays None (numbers still returned) if the LLM is unavailable.
+    """
+    from app.llm.summaries import summarize_value
+
+    sel_nk = name_key(selection)
+    for a in assess_fixture_markets(session, fixture_id):
+        if a.market != market:
+            continue
+        if name_key(a.selection) != sel_nk:
+            continue
+        if line is not None and not (a.line is not None and abs(a.line - line) < 1e-9):
+            continue
+        a.summary = summarize_value(session, a, None)
+        return a
+    return None
+
+
 def fixture_model_board(session: Session, fixture_id: int) -> dict | None:
     """Model probabilities for the main match markets (1X2, total goals O/U, BTTS),
     from the form-based goal model, with fair decimal odds for manual comparison.

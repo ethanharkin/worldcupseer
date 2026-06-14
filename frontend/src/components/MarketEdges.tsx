@@ -13,14 +13,21 @@ export function MarketEdges({ fixtureId }: { fixtureId: number }) {
   const [state, setState] = useState<"loading" | "done" | "error">("loading");
 
   useEffect(() => {
+    let stale = false;
     setState("loading");
     api
       .fixtureMarkets(fixtureId)
       .then((r) => {
+        if (stale) return;
         setRows(r);
         setState("done");
       })
-      .catch(() => setState("error"));
+      .catch(() => {
+        if (!stale) setState("error");
+      });
+    return () => {
+      stale = true;
+    };
   }, [fixtureId]);
 
   if (state === "loading")
@@ -45,44 +52,81 @@ export function MarketEdges({ fixtureId }: { fixtureId: number }) {
       )}
       <div className="space-y-3">
         {rows.map((r, i) => (
-          <div key={i} className="border rule p-3">
-            <div className="mb-2 flex items-baseline justify-between font-mono text-xs">
-              <span className="text-text">{r.selection}</span>
-              <span className="text-muted">
-                PP {r.decimal_odds} ·{" "}
-                <span className={r.is_value ? "text-signal" : "text-negative"}>
-                  {r.is_value ? "VALUE" : "no value"}
-                </span>
-              </span>
-            </div>
-            <EdgeMeter
-              modelProb={r.model_probability}
-              bookProb={r.fair_probability}
-            />
-            <div className="mt-2 flex justify-between font-mono text-[11px] text-muted">
-              <span>
-                edge{" "}
-                <span className={r.is_value ? "text-signal" : "text-text"}>
-                  {r.edge >= 0 ? "+" : ""}
-                  {(r.edge * 100).toFixed(1)}pt
-                </span>
-              </span>
-              <span>
-                EV/unit{" "}
-                <span className={r.is_value ? "text-signal" : "text-text"}>
-                  {r.ev_per_unit >= 0 ? "+" : ""}
-                  {r.ev_per_unit.toFixed(3)}
-                </span>
-              </span>
-              <span>
-                {r.suggested_stake !== null
-                  ? `¼-Kelly ${r.suggested_stake.toFixed(2)}`
-                  : "set bankroll"}
-              </span>
-              <span>conf {r.confidence}</span>
-            </div>
-          </div>
+          <EdgeRow key={i} fixtureId={fixtureId} r={r} />
         ))}
+      </div>
+    </div>
+  );
+}
+
+function EdgeRow({ fixtureId, r }: { fixtureId: number; r: ValueResult }) {
+  const [summary, setSummary] = useState<string | null>(r.summary);
+  const [exState, setExState] = useState<"idle" | "loading" | "error">("idle");
+
+  function explain() {
+    setExState("loading");
+    api
+      .explainMarket(fixtureId, r.market, r.selection, r.line)
+      .then((res) => {
+        setSummary(res.summary);
+        setExState(res.summary ? "idle" : "error");
+      })
+      .catch(() => setExState("error"));
+  }
+
+  return (
+    <div className="border rule p-3">
+      <div className="mb-2 flex items-baseline justify-between font-mono text-xs">
+        <span className="text-text">{r.selection}</span>
+        <span className="text-muted">
+          PP {r.decimal_odds} ·{" "}
+          <span className={r.is_value ? "text-signal" : "text-negative"}>
+            {r.is_value ? "VALUE" : "no value"}
+          </span>
+        </span>
+      </div>
+      <EdgeMeter modelProb={r.model_probability} bookProb={r.fair_probability} />
+      <div className="mt-2 flex justify-between font-mono text-[11px] text-muted">
+        <span>
+          edge{" "}
+          <span className={r.is_value ? "text-signal" : "text-text"}>
+            {r.edge >= 0 ? "+" : ""}
+            {(r.edge * 100).toFixed(1)}pt
+          </span>
+        </span>
+        <span>
+          EV/unit{" "}
+          <span className={r.is_value ? "text-signal" : "text-text"}>
+            {r.ev_per_unit >= 0 ? "+" : ""}
+            {r.ev_per_unit.toFixed(3)}
+          </span>
+        </span>
+        <span>
+          {r.suggested_stake !== null
+            ? `¼-Kelly ${r.suggested_stake.toFixed(2)}`
+            : "set bankroll"}
+        </span>
+        <span>conf {r.confidence}</span>
+      </div>
+      <div className="mt-2 border-t rule pt-2">
+        {summary ? (
+          <p className="text-xs leading-relaxed text-text">{summary}</p>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={explain}
+              disabled={exState === "loading"}
+              className="border rule px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide row-hover text-muted disabled:opacity-50"
+            >
+              {exState === "loading" ? "Asking Claude…" : "Explain ▸"}
+            </button>
+            {exState === "error" && (
+              <span className="font-mono text-[10px] text-negative">
+                no write-up (set ANTHROPIC_API_KEY?)
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

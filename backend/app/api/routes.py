@@ -412,6 +412,26 @@ def fixture_value_markets(
     return [sc.ValueOut(**a.__dict__) for a in assess_fixture_markets(session, fixture_id)]
 
 
+@router.get("/fixtures/{fixture_id}/value-markets/explain", response_model=sc.ValueOut)
+def fixture_market_explain(
+    fixture_id: int,
+    market: str = Query(..., description="e.g. match_result, btts, match_total_goals"),
+    selection: str = Query(..., description="e.g. Ecuador, Yes, Over 2.5"),
+    line: float | None = Query(None),
+    session: Session = Depends(get_session),
+) -> sc.ValueOut:
+    """On-demand Claude write-up for one match-market edge. Same numbers as the bar;
+    `summary` is null (numbers still returned) when no ANTHROPIC_API_KEY is set."""
+    from app.services.value_service import explain_fixture_market
+
+    a = explain_fixture_market(
+        session, fixture_id, market=market, selection=selection, line=line
+    )
+    if a is None:
+        raise HTTPException(404, "market/selection not found for that fixture")
+    return sc.ValueOut(**a.__dict__)
+
+
 @router.get("/fixtures/{fixture_id}/player-board", response_model=sc.PlayerBoardOut | None)
 def fixture_player_board(
     fixture_id: int, session: Session = Depends(get_session)
