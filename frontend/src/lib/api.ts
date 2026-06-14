@@ -143,6 +143,65 @@ export interface ValueResult {
   summary: string | null;
 }
 
+export interface BetCreate {
+  fixture_id?: number | null;
+  scope: "match" | "player";
+  market: string;
+  selection: string;
+  line?: number | null;
+  player?: string | null;
+  side?: "home" | "away" | null;
+  decimal_odds: number;
+  stake: number;
+  model_probability?: number | null;
+  fair_probability?: number | null;
+  edge?: number | null;
+  ev_per_unit?: number | null;
+  confidence?: string | null;
+}
+
+export interface Bet {
+  id: number;
+  created_at: string;
+  fixture_id: number | null;
+  scope: string;
+  market: string;
+  selection: string;
+  line: number | null;
+  player: string | null;
+  side: string | null;
+  decimal_odds: number;
+  stake: number;
+  model_probability: number | null;
+  fair_probability: number | null;
+  edge: number | null;
+  ev_per_unit: number | null;
+  confidence: string | null;
+  status: string;
+  settled_at: string | null;
+  profit: number | null;
+  note: string | null;
+}
+
+export interface BetSummary {
+  n: number;
+  open: number;
+  won: number;
+  lost: number;
+  void: number;
+  staked: number;
+  profit: number;
+  roi: number | null;
+  hit_rate: number | null;
+  avg_model_prob: number | null;
+  avg_edge: number | null;
+}
+
+export interface BetLog {
+  bets: Bet[];
+  summary: BetSummary;
+}
+
 export interface DeviggedOutcome {
   selection: string;
   price_decimal: number;
@@ -173,6 +232,9 @@ export interface PlayerPropEntry {
 export interface TeamPlayerBoard {
   team: string;
   scorers: PlayerPropEntry[];
+  assists: PlayerPropEntry[];
+  shots: PlayerPropEntry[];
+  sot: PlayerPropEntry[];
   foulers: PlayerPropEntry[];
   cards: PlayerPropEntry[];
 }
@@ -213,6 +275,23 @@ export interface StatsbombMatch {
 
 async function getJSON<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`${res.status} ${res.statusText} for ${path}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+async function sendJSON<T>(
+  path: string,
+  method: "POST" | "DELETE",
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+  });
   if (!res.ok) {
     throw new Error(`${res.status} ${res.statusText} for ${path}`);
   }
@@ -300,6 +379,17 @@ export const api = {
     if (params.explain) q.set("explain", "true");
     return getJSON<ValueResult>(`/api/value/player?${q.toString()}`);
   },
+  createBet: (body: BetCreate) => sendJSON<Bet>("/api/bets", "POST", body),
+  listBets: () => getJSON<BetLog>("/api/bets"),
+  settleAuto: () =>
+    sendJSON<{ settled: number; skipped: number; open_before: number }>(
+      "/api/bets/settle-auto",
+      "POST",
+    ),
+  settleBet: (id: number, result: "won" | "lost" | "void" | "open") =>
+    sendJSON<Bet>(`/api/bets/${id}/settle`, "POST", { result }),
+  deleteBet: (id: number) =>
+    sendJSON<{ deleted: number }>(`/api/bets/${id}`, "DELETE"),
 };
 
 export { API_BASE };

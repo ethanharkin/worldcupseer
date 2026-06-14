@@ -9,6 +9,7 @@ import {
   type ValueResult,
 } from "@/lib/api";
 import { confidenceClass, fmtOdds } from "@/lib/format";
+import { LogBet } from "@/components/LogBet";
 
 /**
  * Per-team player predictions for a fixture: who's most likely to score and to
@@ -83,6 +84,27 @@ function TeamColumn({
         title="Anytime scorer"
         rows={board.scorers}
         market="anytime_goalscorer"
+        side={side}
+        fixtureId={fixtureId}
+      />
+      <List
+        title="Anytime assist"
+        rows={board.assists}
+        market="anytime_assist"
+        side={side}
+        fixtureId={fixtureId}
+      />
+      <List
+        title="Shots Over 1.5"
+        rows={board.shots}
+        market="shots"
+        side={side}
+        fixtureId={fixtureId}
+      />
+      <List
+        title="Shots on target Over 0.5"
+        rows={board.sot}
+        market="shots_on_target"
         side={side}
         fixtureId={fixtureId}
       />
@@ -333,7 +355,7 @@ function ValueEditor({
                 : "set bankroll"}
             </span>
           </div>
-          <div className="mt-2">
+          <div className="mt-2 space-y-2">
             {result.summary ? (
               <p className="text-xs leading-relaxed text-text">{result.summary}</p>
             ) : (
@@ -352,6 +374,25 @@ function ValueEditor({
                 )}
               </div>
             )}
+            <LogBet
+              suggestedStake={result.suggested_stake}
+              build={(stake) => ({
+                fixture_id: fixtureId,
+                scope: "player",
+                market,
+                selection: result.selection,
+                player: row.player,
+                side,
+                line: row.line,
+                decimal_odds: result.decimal_odds,
+                stake,
+                model_probability: result.model_probability,
+                fair_probability: result.fair_probability,
+                edge: result.edge,
+                ev_per_unit: result.ev_per_unit,
+                confidence: result.confidence,
+              })}
+            />
           </div>
         </div>
       )}

@@ -16,6 +16,7 @@ import { MarketEdges } from "@/components/MarketEdges";
 import { ModelBoard } from "@/components/ModelBoard";
 import { PlayerBoard } from "@/components/PlayerBoard";
 import { Glossary } from "@/components/Glossary";
+import { BetLog } from "@/components/BetLog";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -27,6 +28,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showGlossary, setShowGlossary] = useState(false);
+  const [showBetLog, setShowBetLog] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -66,6 +68,12 @@ export default function Home() {
         </div>
         <div className="flex items-baseline gap-3">
           <button
+            onClick={() => setShowBetLog(true)}
+            className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-signal row-hover"
+          >
+            Bet log
+          </button>
+          <button
             onClick={() => setShowGlossary(true)}
             className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover"
           >
@@ -78,6 +86,7 @@ export default function Home() {
       </header>
 
       {showGlossary && <Glossary onClose={() => setShowGlossary(false)} />}
+      {showBetLog && <BetLog onClose={() => setShowBetLog(false)} />}
 
       {status && <SourceBar sources={status.sources} />}
 

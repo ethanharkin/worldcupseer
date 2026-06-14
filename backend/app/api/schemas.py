@@ -162,6 +162,9 @@ class PlayerPropEntry(BaseModel):
 class TeamPlayerBoard(BaseModel):
     team: str
     scorers: list[PlayerPropEntry]
+    assists: list[PlayerPropEntry]
+    shots: list[PlayerPropEntry]
+    sot: list[PlayerPropEntry]
     foulers: list[PlayerPropEntry]
     cards: list[PlayerPropEntry]
 
@@ -269,3 +272,72 @@ class StatusOut(BaseModel):
     version: str
     database: str
     sources: list[SourceHealthOut]
+
+
+# ── Bet ledger ───────────────────────────────────────────────────────────────
+
+
+class BetCreate(BaseModel):
+    fixture_id: int | None = None
+    scope: str = "match"  # match | player
+    market: str
+    selection: str
+    line: float | None = None
+    player: str | None = None
+    side: str | None = None  # home | away (player props)
+    decimal_odds: float
+    stake: float
+    model_probability: float | None = None
+    fair_probability: float | None = None
+    edge: float | None = None
+    ev_per_unit: float | None = None
+    confidence: str | None = None
+    note: str | None = None
+
+
+class BetResult(BaseModel):
+    result: str  # won | lost | void | open
+
+
+class BetOut(BaseModel):
+    id: int
+    created_at: datetime
+    fixture_id: int | None
+    scope: str
+    market: str
+    selection: str
+    line: float | None
+    player: str | None
+    side: str | None
+    decimal_odds: float
+    stake: float
+    model_probability: float | None
+    fair_probability: float | None
+    edge: float | None
+    ev_per_unit: float | None
+    confidence: str | None
+    status: str
+    settled_at: datetime | None
+    profit: float | None
+    note: str | None
+
+    model_config = {"from_attributes": True}
+
+
+class BetSummaryOut(BaseModel):
+    n: int
+    open: int
+    won: int
+    lost: int
+    void: int
+    staked: float
+    profit: float
+    roi: float | None
+    hit_rate: float | None
+    avg_model_prob: float | None
+    avg_edge: float | None
+
+
+class BetLogOut(BaseModel):
+    bets: list[BetOut]
+    summary: BetSummaryOut

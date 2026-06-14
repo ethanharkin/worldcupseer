@@ -343,3 +343,42 @@ class ApiUsage(Base):
     source: Mapped[str] = mapped_column(String(40), index=True)
     usage_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD (UTC)
     count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Bet(Base):
+    """A bet the user has flagged/placed, with the model's read at the time and its
+    realised result. The ledger that turns the tool's value calls into measurable
+    ROI / hit-rate / calibration. Numbers (odds, model prob, edge) are copied in at
+    log time so later model/data changes never rewrite the record.
+
+    Match-market bets (match_result / btts / match_total_goals) settle automatically
+    from the fixture's full-time score; player props are settled by hand (we don't
+    ingest per-player match events), so their status stays 'open' until graded.
+    """
+
+    __tablename__ = "bets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    fixture_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    scope: Mapped[str] = mapped_column(String(10))  # "match" | "player"
+    market: Mapped[str] = mapped_column(String(40))
+    selection: Mapped[str] = mapped_column(String(80))
+    line: Mapped[float | None] = mapped_column(Float)
+    player: Mapped[str | None] = mapped_column(String(80))
+    side: Mapped[str | None] = mapped_column(String(4))  # home | away (player props)
+
+    decimal_odds: Mapped[float] = mapped_column(Float)
+    stake: Mapped[float] = mapped_column(Float)
+    model_probability: Mapped[float | None] = mapped_column(Float)
+    fair_probability: Mapped[float | None] = mapped_column(Float)
+    edge: Mapped[float | None] = mapped_column(Float)
+    ev_per_unit: Mapped[float | None] = mapped_column(Float)
+    confidence: Mapped[str | None] = mapped_column(String(20))
+
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open|won|lost|void
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    profit: Mapped[float | None] = mapped_column(Float)  # net units: win=stake*(odds-1), lost=-stake, void=0
+    note: Mapped[str | None] = mapped_column(Text)

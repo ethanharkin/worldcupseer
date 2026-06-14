@@ -556,3 +556,61 @@ def ingestion_log(
         )
         for r in rows
     ]
+
+
+# ── Bet ledger ───────────────────────────────────────────────────────────────
+
+
+@router.post("/bets", response_model=sc.BetOut)
+def create_bet(
+    body: sc.BetCreate, session: Session = Depends(get_session)
+) -> sc.BetOut:
+    """Log a flagged/placed bet with the model's read at this moment."""
+    from app.services.bets_service import record_bet
+
+    bet = record_bet(session, body.model_dump())
+    return sc.BetOut.model_validate(bet)
+
+
+@router.get("/bets", response_model=sc.BetLogOut)
+def list_bets_route(session: Session = Depends(get_session)) -> sc.BetLogOut:
+    """The ledger + aggregate performance (ROI, hit-rate, calibration)."""
+    from app.services.bets_service import list_bets, summary
+
+    bets = list_bets(session)
+    return sc.BetLogOut(
+        bets=[sc.BetOut.model_validate(b) for b in bets],
+        summary=sc.BetSummaryOut(**summary(bets)),
+    )
+
+
+@router.post("/bets/settle-auto", response_model=dict)
+def settle_auto(session: Session = Depends(get_session)) -> dict:
+    """Auto-grade open match-market bets from finished fixtures' full-time scores.
+    Player props and ungradeable bets are left open (never guessed)."""
+    from app.services.bets_service import settle_open_match_bets
+
+    return settle_open_match_bets(session)
+
+
+@router.post("/bets/{bet_id}/settle", response_model=sc.BetOut)
+def settle_bet_route(
+    bet_id: int, body: sc.BetResult, session: Session = Depends(get_session)
+) -> sc.BetOut:
+    """Manually grade a bet (won/lost/void), or 'open' to undo a settlement."""
+    from app.services.bets_service import settle_bet_manual
+
+    bet = settle_bet_manual(session, bet_id, body.result)
+    if bet is None:
+        raise HTTPException(404, "bet not found or invalid result")
+    return sc.BetOut.model_validate(bet)
+
+
+@router.delete("/bets/{bet_id}", response_model=dict)
+def delete_bet_route(bet_id: int, session: Session = Depends(get_session)) -> dict:
+    """Remove a bet (e.g. logged by mistake)."""
+    from app.services.bets_service import delete_bet
+
+    if not delete_bet(session, bet_id):
+        raise HTTPException(404, "bet not found")
+    return {"deleted": bet_id}

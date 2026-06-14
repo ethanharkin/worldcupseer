@@ -374,7 +374,11 @@ def fixture_player_props(
             select(Player).where(Player.team_id == team.id)
         ).scalars().all()
         opp_form = _merged_opponent_form(session, opponent_team.id, opponent_team.name)
-        scorers, foulers, cards = [], [], []
+        # One ranked list per surfaced market. The player models also produce
+        # shots/SoT/assists, not just scorer/fouls/cards — surface them all so the
+        # board prices every market the model can.
+        keys = ("scorers", "assists", "shots", "sot", "foulers", "cards")
+        lists: dict[str, list] = {k: [] for k in keys}
         for pl in players:
             if not pl.name_key:
                 continue
@@ -391,21 +395,25 @@ def fixture_player_props(
             )
             if not props:
                 continue
-            ag = _pick(props, "anytime_goalscorer")
-            fl = _pick(props, "player_fouls", 1.5)
-            cd = _pick(props, "player_card")
             base = {"player": pl.name, "position": pl.position,
                     "exp_minutes": em, "minutes_basis": em_basis}
-            if ag and not ag.insufficient:
-                scorers.append({**base, "probability": ag.probability, "confidence": ag.confidence})
-            if fl and not fl.insufficient:
-                foulers.append({**base, "line": fl.line, "probability": fl.probability, "confidence": fl.confidence})
-            if cd and not cd.insufficient:
-                cards.append({**base, "probability": cd.probability, "confidence": cd.confidence})
-        scorers.sort(key=lambda x: x["probability"], reverse=True)
-        foulers.sort(key=lambda x: x["probability"], reverse=True)
-        cards.sort(key=lambda x: x["probability"], reverse=True)
-        return {"team": team.name, "scorers": scorers, "foulers": foulers, "cards": cards}
+
+            def add(key: str, prop) -> None:
+                if prop and not prop.insufficient and prop.probability is not None:
+                    lists[key].append({
+                        **base, "line": prop.line,
+                        "probability": prop.probability, "confidence": prop.confidence,
+                    })
+
+            add("scorers", _pick(props, "anytime_goalscorer"))
+            add("assists", _pick(props, "anytime_assist"))
+            add("shots", _pick(props, "shots", 1.5))
+            add("sot", _pick(props, "shots_on_target", 0.5))
+            add("foulers", _pick(props, "player_fouls", 1.5))
+            add("cards", _pick(props, "player_card"))
+        for k in keys:
+            lists[k].sort(key=lambda x: x["probability"], reverse=True)
+        return {"team": team.name, **lists}
 
     return {
         "fixture_id": fixture_id,

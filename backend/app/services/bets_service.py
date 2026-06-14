@@ -1,0 +1,196 @@
+"""Bet ledger: record flagged/placed bets, settle them, report performance.
+
+The honest accounting layer. Numbers are copied onto the Bet row at log time, so
+later data/model changes can't rewrite history. Match-market bets settle from the
+fixture's full-time score; player props are settled by hand (no per-player match
+events are ingested), so they stay 'open' until the user grades them — never
+auto-guessed.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models import Bet, Fixture, utcnow
+from app.ingestion.team_aliases import canonical_team_key
+from app.ingestion.util import name_key
+
+_AUTO_MARKETS = {"match_result", "btts", "match_total_goals"}
+
+
+def record_bet(session: Session, data: dict) -> Bet:
+    """Create a bet from a value assessment + a stake. Stores the model's read now."""
+    bet = Bet(
+        fixture_id=data.get("fixture_id"),
+        scope=data.get("scope", "match"),
+        market=data["market"],
+        selection=data["selection"],
+        line=data.get("line"),
+        player=data.get("player"),
+        side=data.get("side"),
+        decimal_odds=data["decimal_odds"],
+        stake=data["stake"],
+        model_probability=data.get("model_probability"),
+        fair_probability=data.get("fair_probability"),
+        edge=data.get("edge"),
+        ev_per_unit=data.get("ev_per_unit"),
+        confidence=data.get("confidence"),
+        note=data.get("note"),
+    )
+    session.add(bet)
+    session.commit()
+    session.refresh(bet)
+    return bet
+
+
+def list_bets(session: Session) -> list[Bet]:
+    return list(
+        session.execute(select(Bet).order_by(Bet.created_at.desc())).scalars()
+    )
+
+
+def _apply_result(bet: Bet, result: str) -> None:
+    """Set status + profit for a graded bet. result in won|lost|void."""
+    bet.status = result
+    bet.settled_at = utcnow()
+    if result == "won":
+        bet.profit = round(bet.stake * (bet.decimal_odds - 1.0), 4)
+    elif result == "lost":
+        bet.profit = round(-bet.stake, 4)
+    else:  # void / push — stake returned
+        bet.profit = 0.0
+
+
+def settle_bet_manual(session: Session, bet_id: int, result: str) -> Bet | None:
+    if result not in {"won", "lost", "void", "open"}:
+        return None
+    bet = session.get(Bet, bet_id)
+    if bet is None:
+        return None
+    if result == "open":  # un-settle (correct a mistake)
+        bet.status = "open"
+        bet.settled_at = None
+        bet.profit = None
+    else:
+        _apply_result(bet, result)
+    session.commit()
+    session.refresh(bet)
+    return bet
+
+
+def delete_bet(session: Session, bet_id: int) -> bool:
+    bet = session.get(Bet, bet_id)
+    if bet is None:
+        return False
+    session.delete(bet)
+    session.commit()
+    return True
+
+
+def _grade_match_bet(bet: Bet, fx: Fixture) -> str | None:
+    """Return won|lost|void for an auto-gradable match bet, or None if it can't be
+    graded yet (not finished, no score, or selection can't be matched — never guess)."""
+    if fx.status_short != "FT" or fx.home_goals is None or fx.away_goals is None:
+        return None
+    hg, ag = fx.home_goals, fx.away_goals
+
+    if bet.market == "match_result":
+        winner = "home" if hg > ag else "away" if ag > hg else "draw"
+        sel = name_key(bet.selection)
+        if sel == "draw":
+            picked = "draw"
+        else:
+            bk = canonical_team_key(bet.selection) or sel
+            home_k = canonical_team_key(fx.home_team.name) if fx.home_team else None
+            away_k = canonical_team_key(fx.away_team.name) if fx.away_team else None
+            home_nk = name_key(fx.home_team.name) if fx.home_team else None
+            away_nk = name_key(fx.away_team.name) if fx.away_team else None
+            if bk == home_k or sel == home_nk:
+                picked = "home"
+            elif bk == away_k or sel == away_nk:
+                picked = "away"
+            else:
+                return None  # can't match selection to a team — leave open, don't guess
+        return "won" if picked == winner else "lost"
+
+    if bet.market == "btts":
+        yes = hg > 0 and ag > 0
+        pick_yes = bet.selection.strip().lower() in {"yes", "btts yes"}
+        return "won" if yes == pick_yes else "lost"
+
+    if bet.market == "match_total_goals":
+        if bet.line is None:
+            return None
+        total = hg + ag
+        if total == bet.line:
+            return "void"
+        is_over = bet.selection.strip().lower().startswith("over")
+        over_hit = total > bet.line
+        return "won" if over_hit == is_over else "lost"
+
+    return None
+
+
+def settle_open_match_bets(session: Session) -> dict:
+    """Auto-grade every open match-market bet whose fixture has finished. Returns a
+    little report. Player props and ungradeable bets are left untouched."""
+    open_bets = list(
+        session.execute(select(Bet).where(Bet.status == "open")).scalars()
+    )
+    settled = 0
+    skipped = 0
+    for bet in open_bets:
+        if bet.scope != "match" or bet.market not in _AUTO_MARKETS or bet.fixture_id is None:
+            skipped += 1
+            continue
+        fx = session.get(Fixture, bet.fixture_id)
+        if fx is None:
+            skipped += 1
+            continue
+        result = _grade_match_bet(bet, fx)
+        if result is None:
+            skipped += 1
+            continue
+        _apply_result(bet, result)
+        settled += 1
+    if settled:
+        session.commit()
+    return {"settled": settled, "skipped": skipped, "open_before": len(open_bets)}
+
+
+def summary(bets: list[Bet]) -> dict:
+    """Aggregate performance over a list of bets."""
+    won = [b for b in bets if b.status == "won"]
+    lost = [b for b in bets if b.status == "lost"]
+    void = [b for b in bets if b.status == "void"]
+    settled = won + lost + void
+    decided = won + lost  # void doesn't count toward hit-rate
+    open_bets = [b for b in bets if b.status == "open"]
+
+    staked = round(sum(b.stake for b in settled), 4)
+    profit = round(sum((b.profit or 0.0) for b in settled), 4)
+    roi = round(profit / staked, 4) if staked > 0 else None
+    hit_rate = round(len(won) / len(decided), 4) if decided else None
+    # Calibration check: did flagged bets win as often as the model said?
+    avg_model_prob = (
+        round(sum((b.model_probability or 0.0) for b in decided) / len(decided), 4)
+        if decided else None
+    )
+    avg_edge = (
+        round(sum((b.edge or 0.0) for b in decided) / len(decided), 4)
+        if decided else None
+    )
+    return {
+        "n": len(bets),
+        "open": len(open_bets),
+        "won": len(won),
+        "lost": len(lost),
+        "void": len(void),
+        "staked": staked,
+        "profit": profit,
+        "roi": roi,
+        "hit_rate": hit_rate,
+        "avg_model_prob": avg_model_prob,
+        "avg_edge": avg_edge,
+    }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, type ValueResult } from "@/lib/api";
 import { EdgeMeter } from "@/components/EdgeMeter";
+import { LogBet } from "@/components/LogBet";
 import { fmtOdds } from "@/lib/format";
 
 /**
@@ -109,7 +110,7 @@ function EdgeRow({ fixtureId, r }: { fixtureId: number; r: ValueResult }) {
         </span>
         <span>conf {r.confidence}</span>
       </div>
-      <div className="mt-2 border-t rule pt-2">
+      <div className="mt-2 space-y-2 border-t rule pt-2">
         {summary ? (
           <p className="text-xs leading-relaxed text-text">{summary}</p>
         ) : (
@@ -128,6 +129,23 @@ function EdgeRow({ fixtureId, r }: { fixtureId: number; r: ValueResult }) {
             )}
           </div>
         )}
+        <LogBet
+          suggestedStake={r.suggested_stake}
+          build={(stake) => ({
+            fixture_id: fixtureId,
+            scope: "match",
+            market: r.market,
+            selection: r.selection,
+            line: r.line,
+            decimal_odds: r.decimal_odds,
+            stake,
+            model_probability: r.model_probability,
+            fair_probability: r.fair_probability,
+            edge: r.edge,
+            ev_per_unit: r.ev_per_unit,
+            confidence: r.confidence,
+          })}
+        />
       </div>
     </div>
   );
