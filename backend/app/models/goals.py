@@ -42,8 +42,9 @@ def expected_match_total_goals(
     baselines: Baselines,
 ) -> float | None:
     """Sum of both teams' expected goals. Used for first-scorer + match goal lines."""
-    h = expected_team_goals(home_attack, home_opp_against, baselines.goals_against)
-    a = expected_team_goals(away_attack, away_opp_against, baselines.goals_against)
+    mu = baselines.goals_mu or baselines.goals_against
+    h = expected_team_goals(home_attack, home_opp_against, mu)
+    a = expected_team_goals(away_attack, away_opp_against, mu)
     if h is None or a is None:
         return None
     return h + a

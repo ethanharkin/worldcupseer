@@ -31,6 +31,11 @@ class Baselines:
     yellow_against: float | None = None
     corners_for: float | None = None
     fouls_for: float | None = None
+    # Global goals-per-team-per-match reference for the goals model. The simple
+    # avg goals_against is biased low when the rate set is a strong subset (WC
+    # teams beat weaker qualifier opponents), which inflates expected goals; the
+    # geometric mean of avg(for) and avg(against) recovers the true global mean.
+    goals_mu: float | None = None
 
 
 def _clamp(x: float, lo: float, hi: float) -> float:
@@ -119,13 +124,19 @@ def compute_baselines(team_rates: list) -> Baselines:
         vals = [getattr(r, attr) for r in team_rates if getattr(r, attr) is not None]
         return round(sum(vals) / len(vals), 4) if vals else None
 
+    gf, ga = avg("goals_for_per90"), avg("goals_against_per90")
+    # Geometric mean recovers the true global goals-per-team-per-match even when the
+    # rate set is a strong subset (avg_for high, avg_against low). Falls back to ga.
+    goals_mu = round((gf * ga) ** 0.5, 4) if (gf and ga and gf > 0 and ga > 0) else ga
+
     return Baselines(
         shots_against=avg("shots_against_per90"),
-        goals_against=avg("goals_against_per90"),
+        goals_against=ga,
         xg_against=avg("xg_against_per90"),
         corners_against=avg("corners_against_per90"),
         fouls_against=avg("fouls_against_per90"),
         yellow_against=avg("yellow_against_per90"),
         corners_for=avg("corners_for_per90"),
         fouls_for=avg("fouls_for_per90"),
+        goals_mu=goals_mu,
     )

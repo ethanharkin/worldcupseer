@@ -185,10 +185,9 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
     )
 
     # Match-outcome (1X2) probabilities — the h2h market is what's priced.
-    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90,
-                                   baselines.goals_against)
-    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90,
-                                   baselines.goals_against)
+    _mu = baselines.goals_mu or baselines.goals_against
+    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90, _mu)
+    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90, _mu)
     p_home, p_draw, p_away = match_outcome_probs(lam_home or 0.0, lam_away or 0.0)
     home_nk = name_key(fx.home_team.name)
     away_nk = name_key(fx.away_team.name)
@@ -303,10 +302,9 @@ def fixture_model_board(session: Session, fixture_id: int) -> dict | None:
         )
     ).scalars().all()
     baselines = compute_baselines(context_rates)
-    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90,
-                                   baselines.goals_against)
-    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90,
-                                   baselines.goals_against)
+    _mu = baselines.goals_mu or baselines.goals_against
+    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90, _mu)
+    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90, _mu)
     if lam_home is None or lam_away is None:
         return None
     lam_total = lam_home + lam_away
