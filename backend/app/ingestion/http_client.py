@@ -73,6 +73,28 @@ class RateLimitedClient:
         resp.raise_for_status()
         return resp.json()
 
+    @retry(
+        retry=retry_if_exception_type(_Retryable),
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=1, min=2, max=20),
+        reraise=True,
+    )
+    def get_text(self, url: str, params: dict | None = None) -> str:
+        """Fetch a plain-text resource (e.g. a TSV data file). Same throttling and
+        transient-failure retry policy as get_json."""
+        self._throttle()
+        try:
+            resp = self._client.get(url, params=params)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise _Retryable(str(exc)) from exc
+
+        if resp.status_code == 429:
+            raise _Retryable("429 Too Many Requests")
+        if resp.status_code >= 500:
+            raise _Retryable(f"{resp.status_code} server error")
+        resp.raise_for_status()
+        return resp.text
+
     def close(self) -> None:
         self._client.close()
 

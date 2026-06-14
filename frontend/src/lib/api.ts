@@ -196,8 +196,11 @@ export interface ModelBoard {
   away_team: string;
   home_xg: number;
   away_xg: number;
+  home_elo: number | null;
+  away_elo: number | null;
   confidence: string;
   note: string;
+  elo_note: string;
   rows: ModelProb[];
 }
 

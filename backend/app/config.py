@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     worldcup_league_id: int = Field(default=1, alias="WORLDCUP_LEAGUE_ID")
     worldcup_season: int = Field(default=2026, alias="WORLDCUP_SEASON")
 
+    # --- World Football Elo (cross-confederation strength anchor) ---
+    # eloratings.net is a free, no-key static TSV feed. The anchor weight is how
+    # far the goal model leans on Elo vs the raw (pool-biased) rates, in [0,1].
+    elo_source_url: str = Field(
+        default="https://www.eloratings.net", alias="ELO_SOURCE_URL"
+    )
+    elo_daily_budget: int = Field(default=20, alias="ELO_DAILY_BUDGET")
+    elo_anchor_weight: float = Field(default=0.5, alias="ELO_ANCHOR_WEIGHT")
+
     # --- Storage ---
     database_url: str = Field(
         default=f"sqlite:///{(DATA_DIR / 'worldcupseer.db').as_posix()}",

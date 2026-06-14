@@ -11,8 +11,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db.models import Fixture, TeamRate
+from app.db.models import Fixture, TeamElo, TeamRate
 from app.models.distributions import poisson_over
+from app.models.elo import anchor_goal_split
 from app.models.factors import compute_baselines
 from app.models.goals import expected_match_total_goals, expected_team_goals
 from app.models.match import btts_yes_prob, match_outcome_probs
@@ -143,6 +144,51 @@ def _best_team_rate(
     return max(rows, key=key)
 
 
+def _team_elo(session: Session, team_name: str | None) -> float | None:
+    """Current World Football Elo for a team (cross-confederation anchor), matched
+    by canonical name. None when we have no ingested rating — the caller then
+    skips the anchor rather than guessing."""
+    keys = {canonical_team_key(team_name), name_key(team_name)} - {None}
+    if not keys:
+        return None
+    row = session.execute(
+        select(TeamElo).where(TeamElo.name_key.in_(keys))
+    ).scalars().first()
+    return row.elo if row else None
+
+
+def _anchored_lambdas(
+    session: Session, fx: Fixture, home: TeamRate, away: TeamRate, mu: float | None
+) -> tuple[float | None, float | None, str]:
+    """Each team's expected goals (rate model), with the Elo anchor applied to the
+    split where ratings exist. Returns (lam_home, lam_away, note) — the note is
+    honest about whether the anchor was applied or skipped for missing data."""
+    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90, mu)
+    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90, mu)
+    r_home = _team_elo(session, fx.home_team.name)
+    r_away = _team_elo(session, fx.away_team.name)
+    weight = get_settings().elo_anchor_weight
+    lam_home, lam_away, applied = anchor_goal_split(
+        lam_home, lam_away, r_home, r_away, weight=weight
+    )
+    if applied:
+        note = (
+            f"Elo anchor (weight {weight:.2f}): "
+            f"{fx.home_team.name} {r_home:.0f} vs {fx.away_team.name} {r_away:.0f}"
+        )
+    else:
+        missing = [
+            t.name
+            for t, r in ((fx.home_team, r_home), (fx.away_team, r_away))
+            if r is None
+        ]
+        note = (
+            "no Elo anchor — cross-confederation calibration not applied"
+            + (f" (no rating for {', '.join(missing)})" if missing else "")
+        )
+    return lam_home, lam_away, note
+
+
 def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAssessment]:
     """Automatic edges on match-total-goals: model (from national-team rates) vs the
     de-vigged Paddy Power totals odds. Returns one assessment per priced O/U line.
@@ -186,8 +232,7 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
 
     # Match-outcome (1X2) probabilities — the h2h market is what's priced.
     _mu = baselines.goals_mu or baselines.goals_against
-    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90, _mu)
-    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90, _mu)
+    lam_home, lam_away, elo_note = _anchored_lambdas(session, fx, home, away, _mu)
     p_home, p_draw, p_away = match_outcome_probs(lam_home or 0.0, lam_away or 0.0)
     home_nk = name_key(fx.home_team.name)
     away_nk = name_key(fx.away_team.name)
@@ -217,6 +262,7 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
                     f"expected goals {fx.home_team.name} {lam_home:.2f} - "
                     f"{lam_away:.2f} {fx.away_team.name}"
                 )
+                a.notes.append(elo_note)
                 results.append(a)
             continue
         if market.market == "btts":
@@ -237,6 +283,7 @@ def assess_fixture_markets(session: Session, fixture_id: int) -> list[ValueAsses
                     **_staking_kwargs(),
                 )
                 a.notes.append(rate_note)
+                a.notes.append(elo_note)
                 results.append(a)
             continue
         if market.market != "totals" or market.line is None:
@@ -303,8 +350,7 @@ def fixture_model_board(session: Session, fixture_id: int) -> dict | None:
     ).scalars().all()
     baselines = compute_baselines(context_rates)
     _mu = baselines.goals_mu or baselines.goals_against
-    lam_home = expected_team_goals(home.goals_for_per90, away.goals_against_per90, _mu)
-    lam_away = expected_team_goals(away.goals_for_per90, home.goals_against_per90, _mu)
+    lam_home, lam_away, elo_note = _anchored_lambdas(session, fx, home, away, _mu)
     if lam_home is None or lam_away is None:
         return None
     lam_total = lam_home + lam_away
@@ -334,7 +380,10 @@ def fixture_model_board(session: Session, fixture_id: int) -> dict | None:
         "away_team": fx.away_team.name,
         "home_xg": round(lam_home, 2),
         "away_xg": round(lam_away, 2),
+        "home_elo": _team_elo(session, fx.home_team.name),
+        "away_elo": _team_elo(session, fx.away_team.name),
         "confidence": confidence_from_sample(sample, None),
         "note": f"{home.source} {home.competition} {home.season} (min {sample} matches)",
+        "elo_note": elo_note,
         "rows": rows,
     }

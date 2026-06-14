@@ -27,7 +27,13 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db.database import init_db, session_scope
 from app.db.models import Fixture
-from app.ingestion import api_football, odds_api, soccerdata_source, statsbomb_source
+from app.ingestion import (
+    api_football,
+    elo_source,
+    odds_api,
+    soccerdata_source,
+    statsbomb_source,
+)
 
 app = typer.Typer(add_completion=False, help="worldcupseer data ingestion CLI")
 
@@ -207,6 +213,16 @@ def cmd_odds() -> None:
     typer.echo(f"Odds rows written: {n} (fixtures seeded from events as needed)")
 
 
+@app.command("elo")
+def cmd_elo() -> None:
+    """Ingest World Football Elo ratings (eloratings.net) — the cross-confederation
+    strength anchor for the goal model. Free, no API key; two requests."""
+    init_db()
+    with session_scope() as session:
+        n = elo_source.ingest_elo_ratings(session)
+    typer.echo(f"Elo rows written: {n}")
+
+
 @app.command("refresh-today")
 def cmd_refresh_today(
     hours: float = typer.Option(18.0, help="Window for richer per-event markets"),
@@ -241,6 +257,9 @@ def cmd_refresh_today(
             season=get_settings().worldcup_season, competition_label="WC2026"))
         if with_form:
             step("national-team form", lambda: api_football.ingest_team_form(session))
+        # Cross-confederation strength anchor (free, no key) — corrects the goal
+        # split between teams whose rates come from different-strength pools.
+        step("Elo ratings", lambda: elo_source.ingest_elo_ratings(session))
     typer.echo("Done. Reload the app to see updated edges.")
 
 

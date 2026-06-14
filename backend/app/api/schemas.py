@@ -185,8 +185,11 @@ class ModelBoardOut(BaseModel):
     away_team: str
     home_xg: float
     away_xg: float
+    home_elo: float | None = None
+    away_elo: float | None = None
     confidence: str
     note: str
+    elo_note: str = ""
     rows: list[ModelProbOut]
 
 

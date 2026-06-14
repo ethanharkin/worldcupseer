@@ -54,6 +54,20 @@ export function ModelBoard({ fixtureId }: { fixtureId: number }) {
         </span>{" "}
         · conf {board.confidence} · {board.note}
       </p>
+      <p className="mb-2 font-mono text-[11px] text-muted">
+        {board.home_elo != null && board.away_elo != null ? (
+          <>
+            Elo{" "}
+            <span className="text-text">
+              {board.home_team} {Math.round(board.home_elo)} ·{" "}
+              {board.away_team} {Math.round(board.away_elo)}
+            </span>{" "}
+            · {board.elo_note}
+          </>
+        ) : (
+          board.elo_note
+        )}
+      </p>
       <div className="grid gap-3 md:grid-cols-3">
         {groups.map((g) => (
           <div key={g} className="border rule">

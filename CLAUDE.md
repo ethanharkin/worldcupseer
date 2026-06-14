@@ -40,11 +40,12 @@ backend/app/
     odds_api.py        The Odds API: bulk h2h, windowed per-event, manual entry, de-vig seed
     soccerdata_source  FBref/Understat player + team per-90 rates
     statsbomb_source   StatsBomb open-data minute-accurate rates (calibration + WC2022)
+    elo_source.py      World Football Elo (eloratings.net) — cross-confederation anchor
     team_aliases.py    canonical_team_key — cross-source national-team name matching
     budget.py          per-source daily request budgets (api_usage table)
   models/              prop models (pure, tested): distributions, base, factors,
                        context, shots, goals, corners, discipline, matchup, value,
-                       match (1X2/BTTS), shrinkage, calibration
+                       match (1X2/BTTS), elo (anchor), shrinkage, calibration
   services/            freshness, props_service, value_service, odds_service, matchup_service
   api/{routes,schemas} REST API
   main.py              FastAPI app
@@ -71,7 +72,17 @@ fractional Kelly**.
   small samples toward population baselines. Match by `name_key`.
 - **Match markets** (1X2, total goals O/U, BTTS): independent-Poisson on each
   team's expected goals (`models/match.py`, `models/goals.py`), from national-team
-  goal rates adjusted by opponent strength.
+  goal rates adjusted by opponent strength. The goals baseline is `Baselines.goals_mu`
+  (geometric mean of avg goals-for/against) — NOT the raw avg goals-against, which is
+  biased low when the rate set is a strong subset and inflated every expected-goals
+  figure ~40%.
+- **Cross-confederation Elo anchor** (`models/elo.py`, `ingestion/elo_source.py`):
+  raw goal rates are earned against different-strength opponent pools, so a team that
+  scored freely vs weak confederation rivals looks too strong. The World Football Elo
+  (eloratings.net, `team_elo` table) corrects the **split** of expected goals between
+  the two teams — `λ ← (1−w)·λ_raw + w·(total·elo_share)`, weight `ELO_ANCHOR_WEIGHT`
+  (default 0.5) — preserving the total (the totals market sets that on its own axis).
+  Missing either team's Elo → anchor skipped, noted honestly, never guessed.
 - **National-team rates** (`value_service._best_team_rate`): prefers the freshest
   source with enough sample — **`api-football-form`** (recent results, opponent-
   adjusted) > `api-football` (current season stats) > `statsbomb` (WC2022 floor).
@@ -107,6 +118,9 @@ fractional Kelly**.
   covered via the international competitions (club leagues beyond big-5 need custom
   soccerdata config).
 - **StatsBomb** open data (free, no key) — WC2022 player + team rates, calibration.
+- **World Football Elo** (`eloratings.net`, free, no key) — two static TSV files
+  (`/World.tsv` ratings, `/en.teams.tsv` code→name); 244 national teams into
+  `team_elo`. The cross-confederation strength anchor. `ELO_DAILY_BUDGET` local guard.
 
 ## How to run
 
@@ -132,10 +146,11 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `player-stats --league N --season Y` | per-player season stats for any API-Football league |
 | `fbref-players --leagues "Big 5 European Leagues Combined" --seasons 2526` | fresh club player rates (fouls C/D, shots, cards) — FBref free tables have NO xG |
 | `understat-players` | current-season xG/xA (the xG-native source); backfills xG into the board |
+| `elo` | World Football Elo ratings (eloratings.net) — cross-confederation anchor |
 | `lineups-upcoming --hours N` | lineups for upcoming games (feeds duels) |
 | `odds` | bulk h2h odds for all games (1 credit) |
 | `event-odds --hours N --markets totals,btts` | richer markets for games in a window |
-| `refresh-today [--hours 18] [--no-with-form]` | **matchday bundle: h2h + per-event window + form** |
+| `refresh-today [--hours 18] [--no-with-form]` | **matchday bundle: h2h + per-event window + form + Elo** |
 | `devig <fixture_id>` | show de-vigged fair probabilities for stored odds |
 | `props --player X [--opponent Y]` | run all player prop models |
 | `value --player X --market m --over-odds o [--under-odds u] [--explain]` | model vs price → edge/EV/Kelly (+ LLM write-up) |

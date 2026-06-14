@@ -62,6 +62,29 @@ class Team(Base, TimestampMixin):
     players: Mapped[list["Player"]] = relationship(back_populates="team")
 
 
+class TeamElo(Base, TimestampMixin):
+    """World Football Elo rating per national team (eloratings.net).
+
+    A cross-confederation strength anchor: unlike goal rates — which are earned
+    against different-strength opponent pools and so aren't directly comparable
+    across confederations — Elo places every team on one global scale. Used to
+    correct the goal split between two teams in the match model. One current row
+    per team, replaced on each refresh; keyed by canonical name for cross-source
+    joins. `elo`/`rank` are NULL only when the source omits them (never guessed).
+    """
+
+    __tablename__ = "team_elo"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name_key: Mapped[str] = mapped_column(
+        String(120), nullable=False, unique=True, index=True
+    )
+    team_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(8))
+    elo: Mapped[float] = mapped_column(Float, nullable=False)
+    rank: Mapped[int | None] = mapped_column(Integer)
+
+
 class Player(Base, TimestampMixin):
     __tablename__ = "players"
 
