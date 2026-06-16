@@ -388,3 +388,35 @@ class Bet(Base):
     closing_odds: Mapped[float | None] = mapped_column(Float)
     closing_fair_probability: Mapped[float | None] = mapped_column(Float)
     clv: Mapped[float | None] = mapped_column(Float)  # decimal_odds/closing_odds - 1
+
+
+class PlayerMatchStat(Base):
+    """A player's actual event line from one finished fixture (API-Football
+    /fixtures/players). The most direct WC2026 form: it both settles player-prop
+    bets from real outcomes and aggregates into live tournament per-90 rates."""
+
+    __tablename__ = "player_match_stats"
+    __table_args__ = (
+        UniqueConstraint("fixture_id", "name_key", name="uq_pms_fixture_player"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fixture_id: Mapped[int] = mapped_column(Integer, index=True)
+    name_key: Mapped[str | None] = mapped_column(String(120), index=True)
+    player_name: Mapped[str | None] = mapped_column(String(120))
+    team_id: Mapped[int | None] = mapped_column(Integer)
+
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    goals: Mapped[int | None] = mapped_column(Integer)
+    assists: Mapped[int | None] = mapped_column(Integer)
+    shots: Mapped[int | None] = mapped_column(Integer)
+    shots_on: Mapped[int | None] = mapped_column(Integer)
+    fouls_committed: Mapped[int | None] = mapped_column(Integer)
+    fouls_drawn: Mapped[int | None] = mapped_column(Integer)
+    yellow: Mapped[int | None] = mapped_column(Integer)
+    red: Mapped[int | None] = mapped_column(Integer)
+
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    source: Mapped[str] = mapped_column(String(40), default="api-football")

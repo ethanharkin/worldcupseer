@@ -72,6 +72,23 @@ def cmd_fixtures(
     typer.echo(f"Fixtures written: {n}")
 
 
+@app.command("wc2026-player-stats")
+def cmd_wc2026_player_stats(
+    refresh: bool = typer.Option(False, help="Re-fetch fixtures already ingested"),
+) -> None:
+    """Pull per-player lines for finished WC2026 fixtures (1 request each) and
+    aggregate into live 'wc2026' per-90 rates — the most direct form. Also the data
+    that auto-settles player-prop bets."""
+    init_db()
+    with session_scope() as session:
+        report = api_football.ingest_wc2026_player_stats(session, refresh=refresh)
+    typer.echo(
+        f"WC2026 player stats — fixtures ingested: {report['fixtures_ingested']}"
+        f"/{report['finished_fixtures']} finished; player rows: {report['player_rows']}; "
+        f"wc2026 rates: {report['wc2026_rates']}"
+    )
+
+
 @app.command("team-stats")
 def cmd_team_stats(
     season: int = typer.Option(None, help="Season start year"),

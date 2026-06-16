@@ -86,6 +86,12 @@ fractional Kelly**.
   the two teams — `λ ← (1−w)·λ_raw + w·(total·elo_share)`, weight `ELO_ANCHOR_WEIGHT`
   (default 0.5) — preserving the total (the totals market sets that on its own axis).
   Missing either team's Elo → anchor skipped, noted honestly, never guessed.
+- **Player-rate source priority** (`props_service.best_player_rate`): **live WC2026
+  form is the most direct evidence**, so once a player has ~a full match of WC2026
+  minutes (`_WC2026_MIN_MINUTES`) the `wc2026` source (aggregated from
+  `player_match_stats` by `wc2026-player-stats`) overrides club/qualifier rates;
+  below that it falls back, and thin samples are still shrunk + confidence-flagged.
+  Player-prop bets auto-settle from these real per-fixture lines.
 - **National-team rates** (`value_service._best_team_rate`): prefers the freshest
   source with enough sample — **`api-football-form`** (recent results, opponent-
   adjusted) > `api-football` (current season stats) > `statsbomb` (WC2022 floor).
@@ -146,6 +152,7 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `team-stats` | current-season team goals/cards (empty until games are played) |
 | `squads` | ingest each team's squad (players + positions) for the player board |
 | `wcq-player-stats` | WC-qualifier player stats (national-role fouls/shots/goals/cards/minutes) |
+| `wc2026-player-stats [--refresh]` | per-player lines for finished WC2026 fixtures → live `wc2026` per-90 rates (most direct form) + data that auto-settles player props |
 | `player-stats --league N --season Y` | per-player season stats for any API-Football league |
 | `fbref-players --leagues "Big 5 European Leagues Combined" --seasons 2526` | fresh club player rates (fouls C/D, shots, cards) — FBref free tables have NO xG |
 | `understat-players` | current-season xG/xA (the xG-native source); backfills xG into the board |

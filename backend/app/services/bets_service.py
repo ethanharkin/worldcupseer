@@ -12,11 +12,16 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Bet, Fixture, utcnow
+from app.db.models import Bet, Fixture, PlayerMatchStat, utcnow
 from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key
 
 _AUTO_MARKETS = {"match_result", "btts", "match_total_goals"}
+# Player-prop markets graded from a player's actual fixture line (PlayerMatchStat).
+_PLAYER_MARKETS = {
+    "anytime_goalscorer", "anytime_assist", "shots", "shots_on_target",
+    "player_fouls", "player_card",
+}
 
 
 def record_bet(session: Session, data: dict) -> Bet:
@@ -132,23 +137,83 @@ def _grade_match_bet(bet: Bet, fx: Fixture) -> str | None:
     return None
 
 
+def _find_match_stat(session: Session, fixture_id: int, player: str) -> PlayerMatchStat | None:
+    """Locate a player's fixture line. Squad names ('J. Quiñones') differ from the
+    stats feed's full names ('Julián Quiñones'), so fall back to a UNIQUE
+    all-tokens-contained match — ambiguous (0 or >1) returns None, never a guess."""
+    nk = name_key(player)
+    exact = session.execute(
+        select(PlayerMatchStat).where(
+            PlayerMatchStat.fixture_id == fixture_id,
+            PlayerMatchStat.name_key == nk,
+        )
+    ).scalar_one_or_none()
+    if exact is not None:
+        return exact
+    tokens = [t for t in (nk or "").split() if len(t) > 1]
+    if not tokens:
+        return None
+    rows = session.execute(
+        select(PlayerMatchStat).where(PlayerMatchStat.fixture_id == fixture_id)
+    ).scalars().all()
+    cands = [r for r in rows if r.name_key and all(t in r.name_key for t in tokens)]
+    return cands[0] if len(cands) == 1 else None
+
+
+def _grade_player_bet(session: Session, bet: Bet, fx: Fixture) -> str | None:
+    """Grade a player-prop bet from the player's actual line (PlayerMatchStat), or
+    None if it can't be graded yet (fixture not finished, or no line ingested —
+    never guessed). A player who didn't feature (0 minutes) voids — books refund
+    props on a no-show."""
+    if fx.status_short != "FT":
+        return None
+    stat = _find_match_stat(session, bet.fixture_id, bet.player or bet.selection)
+    if stat is None:
+        return None  # player line not ingested yet / name not matched
+    if not stat.minutes:
+        return "void"  # did not play
+
+    line = bet.line
+    if bet.market == "anytime_goalscorer":
+        return "won" if (stat.goals or 0) > 0 else "lost"
+    if bet.market == "anytime_assist":
+        return "won" if (stat.assists or 0) > 0 else "lost"
+    if bet.market == "player_card":
+        return "won" if (stat.yellow or 0) + (stat.red or 0) > 0 else "lost"
+    if bet.market in {"shots", "shots_on_target", "player_fouls"} and line is not None:
+        actual = {
+            "shots": stat.shots, "shots_on_target": stat.shots_on,
+            "player_fouls": stat.fouls_committed,
+        }[bet.market] or 0
+        if actual == line:
+            return "void"  # exact push (rare with .5 lines)
+        return "won" if actual > line else "lost"
+    return None
+
+
 def settle_open_match_bets(session: Session) -> dict:
-    """Auto-grade every open match-market bet whose fixture has finished. Returns a
-    little report. Player props and ungradeable bets are left untouched."""
+    """Auto-grade every open bet whose fixture has finished — match markets from the
+    full-time score, player props from the player's actual line. Bets that can't be
+    graded yet (no result / no player line) are left untouched, never guessed."""
     open_bets = list(
         session.execute(select(Bet).where(Bet.status == "open")).scalars()
     )
     settled = 0
     skipped = 0
     for bet in open_bets:
-        if bet.scope != "match" or bet.market not in _AUTO_MARKETS or bet.fixture_id is None:
+        if bet.fixture_id is None:
             skipped += 1
             continue
         fx = session.get(Fixture, bet.fixture_id)
         if fx is None:
             skipped += 1
             continue
-        result = _grade_match_bet(bet, fx)
+        if bet.scope == "match" and bet.market in _AUTO_MARKETS:
+            result = _grade_match_bet(bet, fx)
+        elif bet.scope == "player" and bet.market in _PLAYER_MARKETS:
+            result = _grade_player_bet(session, bet, fx)
+        else:
+            result = None
         if result is None:
             skipped += 1
             continue

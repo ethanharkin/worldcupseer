@@ -135,8 +135,14 @@ def _saved_value(prop, saved: dict) -> dict | None:
         "suggested_stake": a.suggested_stake,
     }
 
-# Player-rate source preference: fresh club-season form (FBref) over WC2022 floor.
-_PLAYER_SOURCE_RANK = {"fbref": 3, "api-football": 2, "statsbomb": 1}
+# Player-rate source preference: live WC2026 form (the most direct evidence) over
+# fresh club-season form (FBref) over qualifier/season stats over the WC2022 floor.
+_PLAYER_SOURCE_RANK = {"wc2026": 4, "fbref": 3, "api-football": 2, "statsbomb": 1}
+# WC2026 is the most relevant form, but one match is too thin to discard a full
+# club/qualifier history. Require ~a match's worth of minutes before WC2026 form
+# overrides the broader base; below that it falls back (and small-sample WC2026 is
+# still stabilised by shrinkage + flagged by the confidence band).
+_WC2026_MIN_MINUTES = 90
 # Team-rate source preference for opponent merging (form goals, statsbomb fouls/corners).
 _TEAM_SOURCE_RANK = {"api-football-form": 3, "api-football": 2, "statsbomb": 1}
 
@@ -389,18 +395,31 @@ def _candidate_rates(
 
 
 def best_player_rate(session: Session, name_key_val: str | None) -> PlayerRate | None:
-    """Best player rate across sources — freshest source, most minutes, tightest name."""
+    """Best player rate across sources. WC2026 live form wins once it has a credible
+    sample (most direct evidence); otherwise the freshest source with the most
+    minutes and tightest name match."""
     rows = _candidate_rates(session, name_key_val)
     if not rows:
         return None
-    return max(
-        rows,
-        key=lambda r: (
+
+    def rank(r: PlayerRate):
+        return (
             _PLAYER_SOURCE_RANK.get(r.source, 0),
             r.minutes or 0,
             -len((r.name_key or "").split()),
-        ),
-    )
+        )
+
+    # Prefer live WC2026 form once it clears the minimum sample; a thinner WC2026
+    # line shouldn't beat a full club/qualifier history, so exclude it from the
+    # fallback pool rather than letting its source rank win on too little data.
+    wc_ok = [
+        r for r in rows
+        if r.source == "wc2026" and (r.minutes or 0) >= _WC2026_MIN_MINUTES
+    ]
+    if wc_ok:
+        return max(wc_ok, key=rank)
+    pool = [r for r in rows if r.source != "wc2026"] or rows
+    return max(pool, key=rank)
 
 
 def expected_national_minutes(
@@ -536,9 +555,9 @@ def fixture_player_props(
 
     return {
         "fixture_id": fixture_id,
-        "source_note": "rates: freshest per player (FBref club, Understat xG, WC "
-                       "qualifiers, StatsBomb); expected minutes from national role; "
-                       "opponent merged across sources",
+        "source_note": "rates: live WC2026 form first (most direct), then FBref "
+                       "club, Understat xG, WC qualifiers, StatsBomb; expected "
+                       "minutes from national role; opponent merged across sources",
         "home": board_for(fx.home_team, fx.away_team),
         "away": board_for(fx.away_team, fx.home_team),
     }

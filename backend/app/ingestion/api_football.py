@@ -18,7 +18,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.models import Fixture, LineupEntry, Player, Team, TeamRate
+from app.db.models import (
+    Fixture,
+    LineupEntry,
+    Player,
+    PlayerMatchStat,
+    PlayerRate,
+    Team,
+    TeamRate,
+)
 from app.ingestion.budget import BudgetExceeded, remaining, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
@@ -27,6 +35,9 @@ from app.ingestion.util import name_key, per90, to_float, to_int
 
 SOURCE = "api-football"
 SOURCE_FORM = "api-football-form"
+# Live WC2026 per-90 rates aggregated from finished-fixture player lines. The most
+# direct form — preferred over club/qualifier rates once a credible sample exists.
+SOURCE_WC2026 = "wc2026"
 _RAPIDAPI_HOST_SUFFIX = "rapidapi.com"
 
 
@@ -709,3 +720,171 @@ def _get_or_make_apifootball_player_rate(session: Session, nkey: str | None,
     session.add(rate)
     session.flush()
     return rate
+
+
+def ingest_fixture_players(session: Session, fixture_id: int) -> int:
+    """Store every player's actual event line for one finished fixture
+    (/fixtures/players, 1 request). Upserts PlayerMatchStat keyed (fixture, player).
+
+    This is the source of truth for settling player-prop bets and for live WC2026
+    per-90 rates. Returns the number of player rows written."""
+    settings = get_settings()
+    with ingestion_run(session, SOURCE, f"fixture_players:{fixture_id}") as result:
+        if not settings.has_api_football:
+            result.status = "skipped"
+            result.message = "API_FOOTBALL_KEY not set"
+            return 0
+        try:
+            reserve(session, SOURCE, settings.api_football_daily_budget, 1)
+        except BudgetExceeded as exc:
+            result.status = "skipped"
+            result.message = str(exc)
+            return 0
+
+        with _client(settings) as client:
+            payload = client.get_json(
+                _path(settings, "/fixtures/players"), params={"fixture": fixture_id}
+            )
+        result.requests_used = 1
+
+        written = 0
+        seen: set[str | None] = set()
+        for team_block in payload.get("response", []) or []:
+            team = team_block.get("team", {}) or {}
+            team_id = team.get("id")
+            for entry in team_block.get("players", []) or []:
+                pl = entry.get("player", {}) or {}
+                pname = pl.get("name")
+                if not pname:
+                    continue
+                stats = entry.get("statistics", []) or []
+                st = stats[0] if stats else {}
+                games = st.get("games", {}) or {}
+                goals = st.get("goals", {}) or {}
+                shots = st.get("shots", {}) or {}
+                fouls = st.get("fouls", {}) or {}
+                cards = st.get("cards", {}) or {}
+                nkey = name_key(pname)
+                if nkey in seen:
+                    continue  # two names normalise to the same key — keep the first
+                seen.add(nkey)
+
+                row = session.execute(
+                    select(PlayerMatchStat).where(
+                        PlayerMatchStat.fixture_id == fixture_id,
+                        PlayerMatchStat.name_key == nkey,
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    row = PlayerMatchStat(fixture_id=fixture_id, name_key=nkey)
+                    session.add(row)
+                row.player_name = pname
+                row.team_id = team_id
+                row.minutes = to_int(games.get("minutes")) or 0
+                row.goals = to_int(goals.get("total")) or 0
+                row.assists = to_int(goals.get("assists")) or 0
+                row.shots = to_int(shots.get("total")) or 0
+                row.shots_on = to_int(shots.get("on")) or 0
+                row.fouls_committed = to_int(fouls.get("committed")) or 0
+                row.fouls_drawn = to_int(fouls.get("drawn")) or 0
+                row.yellow = to_int(cards.get("yellow")) or 0
+                row.red = to_int(cards.get("red")) or 0
+                written += 1
+        session.commit()
+        result.rows_written = written
+        return written
+
+
+def _aggregate_wc2026_rates(session: Session) -> int:
+    """Roll every stored PlayerMatchStat up into live WC2026 per-90 PlayerRate rows
+    (source 'wc2026'). Sums real minutes/events across the tournament so far —
+    nothing fabricated; players with zero minutes are skipped."""
+    rows = list(session.execute(select(PlayerMatchStat)).scalars())
+    agg: dict[str, dict] = {}
+    for r in rows:
+        if not r.name_key or not r.minutes:
+            continue
+        a = agg.setdefault(r.name_key, {
+            "player_name": r.player_name, "minutes": 0, "matches": 0,
+            "goals": 0, "assists": 0, "shots": 0, "shots_on": 0,
+            "fouls_committed": 0, "fouls_drawn": 0, "yellow": 0,
+        })
+        a["player_name"] = a["player_name"] or r.player_name
+        a["minutes"] += r.minutes or 0
+        a["matches"] += 1
+        a["goals"] += r.goals or 0
+        a["assists"] += r.assists or 0
+        a["shots"] += r.shots or 0
+        a["shots_on"] += r.shots_on or 0
+        a["fouls_committed"] += r.fouls_committed or 0
+        a["fouls_drawn"] += r.fouls_drawn or 0
+        a["yellow"] += r.yellow or 0
+
+    written = 0
+    for nkey, a in agg.items():
+        mins = a["minutes"]
+        if not mins:
+            continue
+        rate = session.execute(
+            select(PlayerRate).where(
+                PlayerRate.name_key == nkey,
+                PlayerRate.source == SOURCE_WC2026,
+                PlayerRate.competition == "World Cup",
+                PlayerRate.season == "2026",
+            )
+        ).scalar_one_or_none()
+        if rate is None:
+            rate = PlayerRate(name_key=nkey, source=SOURCE_WC2026,
+                              competition="World Cup", season="2026")
+            session.add(rate)
+        rate.player_name = a["player_name"]
+        rate.player_id = None
+        rate.minutes = mins
+        rate.matches = a["matches"]
+        rate.goals_per90 = per90(a["goals"], mins)
+        rate.assists_per90 = per90(a["assists"], mins)
+        rate.shots_per90 = per90(a["shots"], mins)
+        rate.sot_per90 = per90(a["shots_on"], mins)
+        rate.fouls_committed_per90 = per90(a["fouls_committed"], mins)
+        rate.fouls_drawn_per90 = per90(a["fouls_drawn"], mins)
+        rate.yellow_per90 = per90(a["yellow"], mins)
+        written += 1
+    session.commit()
+    return written
+
+
+def ingest_wc2026_player_stats(session: Session, *, refresh: bool = False) -> dict:
+    """Fetch per-player lines for every finished WC2026 fixture (1 credit each,
+    budget-guarded), then aggregate into live 'wc2026' per-90 rates.
+
+    Skips fixtures already ingested unless `refresh=True`. Returns a small report."""
+    settings = get_settings()
+    finished = list(
+        session.execute(
+            select(Fixture).where(Fixture.status_short == "FT")
+        ).scalars()
+    )
+    already = {
+        fid for (fid,) in session.execute(
+            select(PlayerMatchStat.fixture_id).distinct()
+        )
+    }
+    fixtures_done = 0
+    rows = 0
+    for fx in finished:
+        if not refresh and fx.id in already:
+            continue
+        if remaining(session, SOURCE, settings.api_football_daily_budget) < 1:
+            break
+        try:
+            rows += ingest_fixture_players(session, fx.id)
+            fixtures_done += 1
+        except Exception:  # noqa: BLE001 — one bad fixture shouldn't kill the batch
+            session.rollback()
+    rated = _aggregate_wc2026_rates(session)
+    return {
+        "finished_fixtures": len(finished),
+        "fixtures_ingested": fixtures_done,
+        "player_rows": rows,
+        "wc2026_rates": rated,
+    }
