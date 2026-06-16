@@ -1,7 +1,12 @@
-# Refresh World Cup fixture statuses + scores from API-Football.
-# Hits ONLY API-Football (1 request, guarded by API_FOOTBALL_DAILY_BUDGET) — it
-# never touches the free-limited Odds API. Intended to run on a schedule during
-# the tournament so the rail's NS/FT statuses and scores stay current.
+# Matchday refresh, run on a schedule during the tournament. In order:
+#   1. fixtures            — refresh statuses/scores (marks games FT)
+#   2. wc2026-player-stats — ingest per-player lines for newly-finished games and
+#                            rebuild live 'wc2026' rates (the most direct form)
+#   3. settle-bets         — auto-grade open bets (match + player props)
+#
+# Hits ONLY API-Football (budget-guarded) — NEVER the free-limited Odds API.
+# wc2026-player-stats spends ~1 request per newly-finished fixture and 0 when
+# nothing new finished (it skips already-ingested games); settle-bets is local.
 #
 # Usage (manual):  powershell -ExecutionPolicy Bypass -File .\scripts\refresh-fixtures.ps1
 # Scheduling is set up by scripts/schedule-fixtures.ps1.
@@ -20,14 +25,20 @@ if (-not (Test-Path $py)) {
 }
 
 Set-Location $backend
-try {
-  # Capture stdout+stderr from the CLI without tripping the native-stderr quirk:
-  # run it and collect output lines.
-  $out = & $py cli.py fixtures 2>&1 | Out-String
-  $summary = ($out -split "`n" | Where-Object { $_ -match "Fixtures written" } | Select-Object -First 1).Trim()
-  if (-not $summary) { $summary = ($out.Trim() -split "`n" | Select-Object -Last 1) }
-  Add-Content -Path $log -Value "$stamp  $summary"
-} catch {
-  Add-Content -Path $log -Value "$stamp  ERROR: $($_.Exception.Message)"
-  exit 1
+
+# Run one CLI command and return its most relevant summary line. Captures
+# stdout+stderr together to avoid the native-stderr quirk in Windows PowerShell.
+function Invoke-Cli([string]$label, [string[]]$cliArgs, [string]$match) {
+  try {
+    $out = & $py cli.py @cliArgs 2>&1 | Out-String
+    $summary = ($out -split "`n" | Where-Object { $_ -match $match } | Select-Object -First 1).Trim()
+    if (-not $summary) { $summary = ($out.Trim() -split "`n" | Select-Object -Last 1).Trim() }
+    Add-Content -Path $log -Value "$stamp  [$label] $summary"
+  } catch {
+    Add-Content -Path $log -Value "$stamp  [$label] ERROR: $($_.Exception.Message)"
+  }
 }
+
+Invoke-Cli "fixtures" @("fixtures") "Fixtures written"
+Invoke-Cli "wc2026-players" @("wc2026-player-stats") "WC2026 player stats"
+Invoke-Cli "settle-bets" @("settle-bets") "Bets settled"

@@ -89,6 +89,21 @@ def cmd_wc2026_player_stats(
     )
 
 
+@app.command("settle-bets")
+def cmd_settle_bets() -> None:
+    """Auto-grade open bets from finished fixtures (match markets from the score,
+    player props from real lines). No API calls — pure local accounting."""
+    from app.services.bets_service import settle_open_match_bets
+
+    init_db()
+    with session_scope() as session:
+        report = settle_open_match_bets(session)
+    typer.echo(
+        f"Bets settled: {report['settled']} (skipped {report['skipped']}, "
+        f"open before {report['open_before']})"
+    )
+
+
 @app.command("team-stats")
 def cmd_team_stats(
     season: int = typer.Option(None, help="Season start year"),

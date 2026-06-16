@@ -58,8 +58,8 @@ frontend/src/
   lib/{api,format}     typed API client + formatters
 scripts/               setup.ps1 / dev.ps1 (Windows one-command startup);
                        refresh-fixtures.ps1 + schedule-fixtures.ps1 (Task
-                       Scheduler job: refresh fixture status/scores every 30 min
-                       via API-Football only — never the free-limited Odds API)
+                       Scheduler job every 30 min: fixtures → wc2026-player-stats
+                       → settle-bets; API-Football only, never the free Odds API)
 data/                  local SQLite (gitignored) — at repo-root/data/worldcupseer.db
 ```
 
@@ -166,7 +166,8 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `value --player X --market m --over-odds o [--under-odds u] [--explain]` | model vs price → edge/EV/Kelly (+ LLM write-up) |
 | `manual-odds ...` | record a hand-entered Paddy Power price |
 | `statsbomb-list` / `statsbomb-ingest <comp> <season>` | calibration data (no key) |
-| `calibrate <comp> <season>` | LOO backtest report |
+| `calibrate <comp> <season>` | LOO backtest report (cached for the Calibration panel) |
+| `settle-bets` | auto-grade open bets from finished fixtures (match score + player lines); no API calls |
 | `duels <statsbomb_match_id>` | positional duel foul/card elevation |
 
 ## Key REST endpoints
