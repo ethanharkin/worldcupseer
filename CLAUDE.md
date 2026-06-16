@@ -195,6 +195,12 @@ predictions, ranked), `/api/props/player`, `/api/value/player`, `/api/duels/stat
   the known cases (Czechia, Türkiye, Congo DR, Cape Verde Islands, USA, etc.).
 - Player-prop edges use StatsBomb WC2022 player rates (match by name) + manual Paddy
   Power prop prices (the API doesn't carry them).
+- **Known bug:** `lineups-upcoming` (and the lineups endpoint feeding Duel Cards)
+  raises a SQLite `FOREIGN KEY` IntegrityError when it hits odds-seeded synthetic
+  fixtures (**negative** ids) — those are bare stubs with no real team/player rows
+  for a lineup FK to point at. Lineups aren't required for odds/value/closing, so
+  it's left unfixed; fix by skipping negative-id fixtures (or seeding the FK targets)
+  before using Duel Cards on live data.
 - Conventions: per-90 rates; `name_key`/`canonical_team_key` for joins; synthetic
   **negative** fixture/team ids are odds-seeded, **positive** are API-Football.
   After backend code changes, restart uvicorn. Commit messages end with the
