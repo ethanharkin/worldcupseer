@@ -104,6 +104,21 @@ def cmd_settle_bets() -> None:
     )
 
 
+@app.command("capture-closing")
+def cmd_capture_closing() -> None:
+    """Snapshot current de-vigged prices as the closing line for every logged bet
+    and compute CLV. No API calls — reads already-stored odds (refresh odds first,
+    near kickoff, for a true close)."""
+    from app.services.bets_service import capture_closing_lines
+
+    init_db()
+    with session_scope() as session:
+        report = capture_closing_lines(session)
+    typer.echo(
+        f"Closing lines captured: {report['captured']}/{report['total']} bets"
+    )
+
+
 @app.command("team-stats")
 def cmd_team_stats(
     season: int = typer.Option(None, help="Season start year"),

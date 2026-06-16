@@ -59,7 +59,11 @@ frontend/src/
 scripts/               setup.ps1 / dev.ps1 (Windows one-command startup);
                        refresh-fixtures.ps1 + schedule-fixtures.ps1 (Task
                        Scheduler job every 30 min: fixtures → wc2026-player-stats
-                       → settle-bets; API-Football only, never the free Odds API)
+                       → settle-bets; API-Football only, never the free Odds API);
+                       capture-closing.ps1 + schedule-closing.ps1 (separate job
+                       every 15 min: refresh imminent-game odds + capture closing
+                       lines/CLV — this one DOES use the free Odds API, on games
+                       inside the look-ahead window only)
 data/                  local SQLite (gitignored) — at repo-root/data/worldcupseer.db
 ```
 
@@ -168,6 +172,7 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `statsbomb-list` / `statsbomb-ingest <comp> <season>` | calibration data (no key) |
 | `calibrate <comp> <season>` | LOO backtest report (cached for the Calibration panel) |
 | `settle-bets` | auto-grade open bets from finished fixtures (match score + player lines); no API calls |
+| `capture-closing` | snapshot de-vigged closing prices + CLV for logged bets (reads stored odds; no API calls) |
 | `duels <statsbomb_match_id>` | positional duel foul/card elevation |
 
 ## Key REST endpoints
