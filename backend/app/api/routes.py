@@ -625,6 +625,20 @@ def settle_auto(session: Session = Depends(get_session)) -> dict:
     return settle_open_match_bets(session)
 
 
+@router.get("/calibration", response_model=dict)
+def calibration(session: Session = Depends(get_session)) -> dict:
+    """Model reliability: the cached LOO backtest (spine vs reality) + live ledger
+    calibration (what the model said vs what settled bets did). Honest, not faked —
+    backtest is null until `cli.py calibrate` has run."""
+    from app.services.bets_service import list_bets
+    from app.services.calibration_service import latest_backtest, ledger_calibration
+
+    return {
+        "backtest": latest_backtest(session),
+        "ledger": ledger_calibration(list_bets(session)),
+    }
+
+
 @router.post("/bets/capture-closing", response_model=dict)
 def capture_closing(session: Session = Depends(get_session)) -> dict:
     """Snapshot current de-vigged prices as the closing line and compute CLV per

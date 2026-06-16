@@ -207,6 +207,42 @@ export interface BetLog {
   summary: BetSummary;
 }
 
+export interface CalibrationBucket {
+  range: string;
+  n: number;
+  mean_pred: number;
+  observed: number;
+}
+
+export interface PropCalibration {
+  prop: string;
+  n: number;
+  base_rate: number | null;
+  mean_pred: number | null;
+  brier: number | null;
+  log_loss: number | null;
+  buckets: CalibrationBucket[];
+  note: string;
+}
+
+export interface LedgerCalibration {
+  n: number;
+  brier: number | null;
+  mean_pred: number | null;
+  observed: number | null;
+  buckets: CalibrationBucket[];
+}
+
+export interface Calibration {
+  backtest: {
+    created_at: string;
+    competition: string;
+    season: string;
+    props: Record<string, PropCalibration>;
+  } | null;
+  ledger: LedgerCalibration;
+}
+
 export interface DeviggedOutcome {
   selection: string;
   price_decimal: number;
@@ -434,6 +470,7 @@ export const api = {
       "/api/bets/settle-auto",
       "POST",
     ),
+  calibration: () => getJSON<Calibration>("/api/calibration"),
   captureClosing: () =>
     sendJSON<{ captured: number; total: number }>(
       "/api/bets/capture-closing",

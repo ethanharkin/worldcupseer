@@ -476,10 +476,15 @@ def cmd_calibrate(
     competition_id: int = typer.Argument(43),
     season_id: int = typer.Argument(106),
 ) -> None:
-    """LOO backtest of the models against a World Cup; prints an honest report."""
+    """LOO backtest of the models against a World Cup; prints an honest report and
+    caches it so the UI's Calibration panel can show it without re-running."""
     from app.models.calibration import backtest_worldcup
+    from app.services.calibration_service import save_backtest
 
+    init_db()
     report = backtest_worldcup(competition_id, season_id)
+    with session_scope() as session:
+        save_backtest(session, competition_id, season_id, report)
     for prop, cal in report.items():
         typer.echo(f"\n=== {prop} ===")
         if cal.n == 0:

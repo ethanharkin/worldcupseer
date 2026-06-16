@@ -17,6 +17,7 @@ import { ModelBoard } from "@/components/ModelBoard";
 import { PlayerBoard } from "@/components/PlayerBoard";
 import { Glossary } from "@/components/Glossary";
 import { BetLog } from "@/components/BetLog";
+import { Calibration } from "@/components/Calibration";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -29,6 +30,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [showGlossary, setShowGlossary] = useState(false);
   const [showBetLog, setShowBetLog] = useState(false);
+  const [showCalibration, setShowCalibration] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -74,6 +76,12 @@ export default function Home() {
             Bet log
           </button>
           <button
+            onClick={() => setShowCalibration(true)}
+            className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover"
+          >
+            Calibration
+          </button>
+          <button
             onClick={() => setShowGlossary(true)}
             className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover"
           >
@@ -87,6 +95,9 @@ export default function Home() {
 
       {showGlossary && <Glossary onClose={() => setShowGlossary(false)} />}
       {showBetLog && <BetLog onClose={() => setShowBetLog(false)} />}
+      {showCalibration && (
+        <Calibration onClose={() => setShowCalibration(false)} />
+      )}
 
       {status && <SourceBar sources={status.sources} />}
 

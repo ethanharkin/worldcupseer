@@ -390,6 +390,21 @@ class Bet(Base):
     clv: Mapped[float | None] = mapped_column(Float)  # decimal_odds/closing_odds - 1
 
 
+class CalibrationRun(Base):
+    """Cached output of a (slow, network-heavy) LOO backtest so the UI can show how
+    well-calibrated the models are without re-running it on every request."""
+
+    __tablename__ = "calibration_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    competition: Mapped[str] = mapped_column(String(40))
+    season: Mapped[str] = mapped_column(String(20))
+    payload: Mapped[str] = mapped_column(Text)  # JSON: {prop_key: {...metrics, buckets}}
+
+
 class PlayerMatchStat(Base):
     """A player's actual event line from one finished fixture (API-Football
     /fixtures/players). The most direct WC2026 form: it both settles player-prop
