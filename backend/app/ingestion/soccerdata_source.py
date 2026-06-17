@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Player, PlayerRate, Team, TeamRate
+from app.db.models import Player, PlayerRate, Team, TeamRate, utcnow
 from app.ingestion.logging import ingestion_run
 from app.ingestion.util import name_key, per90, to_float, to_int
 
@@ -238,6 +238,7 @@ def _get_or_make_player_rate(session: Session, nkey: str | None, source: str,
         )
     ).scalar_one_or_none()
     if existing:
+        existing.fetched_at = utcnow()  # bump freshness on re-ingest
         return existing
     rate = PlayerRate(name_key=nkey, source=source, competition=comp, season=season)
     session.add(rate)
@@ -330,6 +331,7 @@ def _get_or_make_team_rate(session: Session, nkey: str | None, source: str,
         )
     ).scalar_one_or_none()
     if existing:
+        existing.fetched_at = utcnow()  # bump freshness on re-ingest
         return existing
     rate = TeamRate(name_key=nkey, source=source, competition=comp, season=season)
     session.add(rate)

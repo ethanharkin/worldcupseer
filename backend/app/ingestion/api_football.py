@@ -337,6 +337,7 @@ def _get_or_make_team_rate(session: Session, team_id: int, nkey: str | None,
         )
     ).scalar_one_or_none()
     if existing:
+        existing.fetched_at = datetime.now(timezone.utc)  # bump freshness on re-ingest
         return existing
     rate = TeamRate(team_id=team_id, source=SOURCE, competition="World Cup",
                     season=season, name_key=nkey)
@@ -799,6 +800,7 @@ def _get_or_make_apifootball_player_rate(session: Session, nkey: str | None,
         )
     ).scalar_one_or_none()
     if existing:
+        existing.fetched_at = datetime.now(timezone.utc)  # bump freshness on re-ingest
         return existing
     rate = PlayerRate(name_key=nkey, source=SOURCE, competition=comp, season=season)
     session.add(rate)
