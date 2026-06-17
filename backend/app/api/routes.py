@@ -669,3 +669,42 @@ def delete_bet_route(bet_id: int, session: Session = Depends(get_session)) -> di
     if not delete_bet(session, bet_id):
         raise HTTPException(404, "bet not found")
     return {"deleted": bet_id}
+
+
+# --- Predicted bracket (a for-fun wallchart, not a bet input) ----------------
+@router.get("/bracket", response_model=dict)
+def bracket(session: Session = Depends(get_session)) -> dict:
+    """Predicted World Cup wallchart: real group results blended with simulated
+    remaining matches, then the official knockout bracket simulated to a champion.
+    Stable across reloads; re-roll via the resimulate endpoints."""
+    from app.services.bracket_service import get_bracket
+
+    return get_bracket(session)
+
+
+@router.post("/bracket/resimulate", response_model=dict)
+def bracket_resimulate(session: Session = Depends(get_session)) -> dict:
+    """Re-roll the whole bracket (fresh seed)."""
+    from app.services.bracket_service import resimulate_all
+
+    return resimulate_all(session)
+
+
+@router.post("/bracket/resimulate/group/{label}", response_model=dict)
+def bracket_resimulate_group(
+    label: str, session: Session = Depends(get_session)
+) -> dict:
+    """Re-roll one group's unplayed matches (real results stay locked)."""
+    from app.services.bracket_service import resimulate_group
+
+    return resimulate_group(session, label)
+
+
+@router.post("/bracket/resimulate/match/{match_no}", response_model=dict)
+def bracket_resimulate_match(
+    match_no: int, session: Session = Depends(get_session)
+) -> dict:
+    """Re-roll one knockout match (cascades to the matches it feeds)."""
+    from app.services.bracket_service import resimulate_match
+
+    return resimulate_match(session, match_no)

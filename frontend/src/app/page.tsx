@@ -18,6 +18,7 @@ import { PlayerBoard } from "@/components/PlayerBoard";
 import { Glossary } from "@/components/Glossary";
 import { BetLog } from "@/components/BetLog";
 import { Calibration } from "@/components/Calibration";
+import { BracketView } from "@/components/BracketView";
 
 export default function Home() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -31,6 +32,7 @@ export default function Home() {
   const [showGlossary, setShowGlossary] = useState(false);
   const [showBetLog, setShowBetLog] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
+  const [showBracket, setShowBracket] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -70,6 +72,12 @@ export default function Home() {
         </div>
         <div className="flex items-baseline gap-3">
           <button
+            onClick={() => setShowBracket(true)}
+            className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover"
+          >
+            Bracket
+          </button>
+          <button
             onClick={() => setShowBetLog(true)}
             className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-signal row-hover"
           >
@@ -98,6 +106,7 @@ export default function Home() {
       {showCalibration && (
         <Calibration onClose={() => setShowCalibration(false)} />
       )}
+      {showBracket && <BracketView onClose={() => setShowBracket(false)} />}
 
       {status && <SourceBar sources={status.sources} />}
 

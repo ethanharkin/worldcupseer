@@ -25,6 +25,7 @@ from app.db.models import (
     PlayerMatchStat,
     PlayerRate,
     Team,
+    TeamGroup,
     TeamRate,
 )
 from app.ingestion.budget import BudgetExceeded, remaining, reserve
@@ -486,6 +487,88 @@ def ingest_team_form(
             f"{len(pool)} matches pooled; opponent-adjusted, recency-weighted "
             f"(halflife {halflife_days:.0f}d), shrunk toward mean (prior {prior})"
         )
+        return written
+
+
+_GROUP_PREFIX = "Group "
+
+
+def ingest_team_groups(
+    session: Session, *, league_id: int | None = None, season: int | None = None
+) -> int:
+    """Ingest the official group draw (which team is in Group A–L) from API-Football
+    standings — the authoritative group labels. Fixtures only carry a matchday number,
+    so the bracket needs this to know which four teams make up each group. One request.
+
+    Only the lettered groups ("Group A".."Group L") are stored; the standings feed also
+    carries a "Group Stage" pseudo-row (the third-place ranking) which we skip here —
+    third-place qualification is computed from simulated final standings, not scraped."""
+    settings = get_settings()
+    league_id = league_id or settings.worldcup_league_id
+    season = season or settings.worldcup_season
+
+    with ingestion_run(session, SOURCE, "standings") as result:
+        if not settings.has_api_football:
+            result.status = "skipped"
+            result.message = "API_FOOTBALL_KEY not set"
+            return 0
+        try:
+            reserve(session, SOURCE, settings.api_football_daily_budget, 1)
+        except BudgetExceeded:
+            result.status = "partial"
+            result.message = "daily budget reached"
+            return 0
+
+        with _client(settings) as client:
+            payload = client.get_json(
+                _path(settings, "/standings"),
+                params={"league": league_id, "season": season},
+            )
+        result.requests_used += 1
+
+        resp = payload.get("response", []) or []
+        groups = []
+        if resp:
+            groups = ((resp[0].get("league", {}) or {}).get("standings", []) or [])
+
+        written = 0
+        seen_labels = set()
+        for grp in groups:
+            for entry in grp or []:
+                gname = entry.get("group") or ""
+                if not gname.startswith(_GROUP_PREFIX):
+                    continue
+                label = gname[len(_GROUP_PREFIX):].strip()
+                if len(label) != 1 or not label.isalpha():
+                    continue  # skip "Group Stage" (thirds ranking) and any oddity
+                team = entry.get("team", {}) or {}
+                tid = team.get("id")
+                if tid is None:
+                    continue
+                tname = team.get("name")
+                row = session.execute(
+                    select(TeamGroup).where(
+                        TeamGroup.team_id == tid, TeamGroup.season == str(season)
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    row = TeamGroup(team_id=tid, season=str(season))
+                    session.add(row)
+                row.team_name = tname
+                row.name_key = canonical_team_key(tname) or name_key(tname)
+                row.group_label = label.upper()
+                row.source = SOURCE
+                row.fetched_at = datetime.now(timezone.utc)
+                seen_labels.add(label.upper())
+                written += 1
+
+        session.commit()
+        if not written:
+            result.status = "partial"
+            result.message = "no lettered groups in standings (draw not published yet?)"
+        else:
+            result.rows_written = written
+            result.message = f"{written} teams across {len(seen_labels)} groups"
         return written
 
 

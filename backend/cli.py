@@ -214,6 +214,21 @@ def cmd_team_form(
     typer.echo(f"Form-rate rows written: {n}")
 
 
+@app.command("groups")
+def cmd_groups(
+    season: int = typer.Option(None),
+    league: int = typer.Option(None),
+) -> None:
+    """Ingest the official group draw (team -> Group A–L) from API-Football standings.
+
+    One request. Authoritative group labels for the predicted-bracket wallchart —
+    fixtures only carry a matchday number, so this maps each team to its group."""
+    init_db()
+    with session_scope() as session:
+        n = api_football.ingest_team_groups(session, league_id=league, season=season)
+    typer.echo(f"Group-label rows written: {n}")
+
+
 @app.command("lineups")
 def cmd_lineups(fixture_id: int) -> None:
     """Ingest lineups for one fixture (1 request)."""

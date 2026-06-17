@@ -326,6 +326,68 @@ export interface StatsbombMatch {
   stage: string;
 }
 
+export interface BracketStanding {
+  team: string;
+  team_id: number;
+  group: string;
+  played: number;
+  w: number;
+  d: number;
+  l: number;
+  gf: number;
+  ga: number;
+  gd: number;
+  pts: number;
+  played_real: number;
+  rank: number;
+  qualified: "W" | "R" | null;
+}
+
+export interface BracketGroup {
+  label: string;
+  complete: boolean;
+  played_real: number;
+  total_matches: number;
+  standings: BracketStanding[];
+}
+
+export interface BracketThird {
+  group: string;
+  team: string;
+  pts: number;
+  gd: number;
+  gf: number;
+  rank: number;
+  qualified: boolean;
+}
+
+export interface BracketMatch {
+  match_no: number;
+  round: "R32" | "R16" | "QF" | "SF" | "F";
+  round_name: string;
+  home: string;
+  home_id: number | null;
+  home_seed: string | null;
+  away: string;
+  away_id: number | null;
+  away_seed: string | null;
+  home_goals: number;
+  away_goals: number;
+  winner: string;
+  winner_id: number | null;
+  pens: boolean;
+}
+
+export interface Bracket {
+  available: boolean;
+  message?: string;
+  global_seed?: number;
+  groups: BracketGroup[];
+  thirds: BracketThird[];
+  knockout: BracketMatch[];
+  champion: { team: string; team_id: number | null } | null;
+}
+
 async function getJSON<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
   if (!res.ok) {
@@ -480,6 +542,13 @@ export const api = {
     sendJSON<Bet>(`/api/bets/${id}/settle`, "POST", { result }),
   deleteBet: (id: number) =>
     sendJSON<{ deleted: number }>(`/api/bets/${id}`, "DELETE"),
+  bracket: () => getJSON<Bracket>("/api/bracket"),
+  resimulateBracket: () =>
+    sendJSON<Bracket>("/api/bracket/resimulate", "POST"),
+  resimulateGroup: (label: string) =>
+    sendJSON<Bracket>(`/api/bracket/resimulate/group/${label}`, "POST"),
+  resimulateMatch: (matchNo: number) =>
+    sendJSON<Bracket>(`/api/bracket/resimulate/match/${matchNo}`, "POST"),
 };
 
 export { API_BASE };

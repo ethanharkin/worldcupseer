@@ -54,7 +54,8 @@ backend/tests/         pytest (63 tests; pure-function + honesty-rule coverage)
 frontend/src/
   app/page.tsx         terminal shell: rail (live fixtures / WC2022 toggle) + panels
   components/          SourceBar, FixtureRail, DuelCards, PropBoard, EdgeMeter,
-                       OddsPanel, MarketEdges, ModelBoard
+                       OddsPanel, MarketEdges, ModelBoard, BracketView (predicted
+                       wallchart — for fun, opened from the header, re-rollable)
   lib/{api,format}     typed API client + formatters
 scripts/               setup.ps1 / dev.ps1 (Windows one-command startup);
                        refresh-fixtures.ps1 + schedule-fixtures.ps1 (Task
@@ -153,6 +154,7 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 | `init-db` / `status` | create schema / show configured sources |
 | `fixtures [--season --league]` | ingest World Cup fixtures (API-Football) |
 | `team-form [--last N]` | recent form, opponent-adjusted strengths (freshest rates) |
+| `groups` | ingest the official group draw (team → Group A–L) from API-Football standings — authoritative labels for the predicted bracket (1 request; the draw is static, so one-time) |
 | `team-stats` | current-season team goals/cards (empty until games are played) |
 | `squads` | ingest each team's squad (players + positions) for the player board |
 | `wcq-player-stats` | WC-qualifier player stats (national-role fouls/shots/goals/cards/minutes) |
@@ -183,6 +185,9 @@ Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 + fair odds), `/api/fixtures/{id}/player-board` (per-team scorer/foul/card
 predictions, ranked), `/api/props/player`, `/api/value/player`, `/api/duels/statsbomb`,
 `/api/statsbomb/matches`, `/api/rates/search`, `/api/odds/manual`.
+`/api/bracket` (predicted wallchart: real group results + simulated rest, then the
+official WC2026 knockout bracket simulated to a champion) + `POST
+/api/bracket/resimulate[/group/{label}|/match/{match_no}]` to re-roll.
 
 ## Current live state & honest caveats
 

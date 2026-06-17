@@ -435,3 +435,45 @@ class PlayerMatchStat(Base):
         DateTime(timezone=True), default=utcnow, index=True
     )
     source: Mapped[str] = mapped_column(String(40), default="api-football")
+
+
+class TeamGroup(Base):
+    """Which World Cup group (A–L) a team is drawn into, from API-Football standings.
+    The authoritative group labels for the bracket — fixtures only carry a matchday
+    number, so this maps each team to its group so the wallchart can be built."""
+
+    __tablename__ = "team_groups"
+    __table_args__ = (
+        UniqueConstraint("team_id", "season", name="uq_team_group_season"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    team_id: Mapped[int] = mapped_column(Integer, index=True)
+    team_name: Mapped[str | None] = mapped_column(String(80))
+    name_key: Mapped[str | None] = mapped_column(String(120), index=True)
+    season: Mapped[str] = mapped_column(String(20), index=True)
+    group_label: Mapped[str] = mapped_column(String(4), index=True)  # "A".."L"
+
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    source: Mapped[str] = mapped_column(String(40), default="api-football")
+
+
+class SimState(Base):
+    """Persisted state of the predicted-bracket simulation (a fun feature, not a bet
+    input). Holds only seeds, not outcomes: a global seed plus per-group and per-match
+    re-roll counters. The bracket is recomputed deterministically from these + the real
+    results on every read, so re-simulating one unit cascades through the bracket while
+    everything else stays stable."""
+
+    __tablename__ = "sim_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    global_seed: Mapped[int] = mapped_column(Integer, default=1)
+    # JSON maps: {group_label: reroll_count} and {match_key: reroll_count}
+    group_rerolls: Mapped[str] = mapped_column(Text, default="{}")
+    match_rerolls: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
