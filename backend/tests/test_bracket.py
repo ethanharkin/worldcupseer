@@ -9,6 +9,11 @@ from app.models.bracket import (
     THIRD_SLOTS,
     assign_thirds,
 )
+from app.models.bracket_thirds import (
+    SLOT_WINNER_MATCH,
+    SLOT_WINNER_ORDER,
+    THIRD_PLACE_TABLE,
+)
 
 
 def test_r32_has_sixteen_matches():
@@ -40,22 +45,43 @@ def test_knockout_tree_is_complete():
     assert 104 in KNOCKOUT_PAIRS  # the final
 
 
-def test_assign_thirds_valid_for_all_combinations():
-    """For every possible set of 8 qualifying third-place groups (C(12,8)=495),
-    the allocation is a perfect matching that respects each slot's allowed groups."""
+def test_official_table_complete_and_legal():
+    """FIFA's Annex C table covers all 495 combinations, and every published row is a
+    legal assignment (each third in its slot's allowed set, the combination used once)."""
     allowed = dict(THIRD_SLOTS)
-    groups = "ABCDEFGHIJKL"
-    for combo in itertools.combinations(groups, 8):
-        assignment = assign_thirds(list(combo))
-        assert len(assignment) == 8, combo
-        # every assigned group is legal for its slot
-        for match_no, g in assignment.items():
-            assert g in allowed[match_no], (combo, match_no, g)
-        # exactly the qualifying groups, each used once
-        assert sorted(assignment.values()) == sorted(combo)
-        assert len(set(assignment.values())) == 8
+    expected = {"".join(c) for c in itertools.combinations("ABCDEFGHIJKL", 8)}
+    assert set(THIRD_PLACE_TABLE) == expected
+    for key, row in THIRD_PLACE_TABLE.items():
+        assert len(row) == 8
+        for winner, third in zip(SLOT_WINNER_ORDER, row):
+            assert third in allowed[SLOT_WINNER_MATCH[winner]], (key, winner, third)
+        assert sorted(row) == sorted(key)  # exactly the qualifying groups, once each
 
 
-def test_assign_thirds_is_deterministic():
-    combo = list("ABCDEFGH")
-    assert assign_thirds(combo) == assign_thirds(combo)
+def test_assign_thirds_matches_official_table():
+    """For every combination, assign_thirds returns FIFA's official row, keyed by the
+    correct Round-of-32 match number."""
+    for combo in itertools.combinations("ABCDEFGHIJKL", 8):
+        row = THIRD_PLACE_TABLE["".join(combo)]
+        expected = {
+            SLOT_WINNER_MATCH[w]: third for w, third in zip(SLOT_WINNER_ORDER, row)
+        }
+        assert assign_thirds(list(combo)) == expected
+
+
+def test_assign_thirds_known_rows():
+    """Spot-check against rows transcribed directly from the published table."""
+    # Row 1: thirds from E F G H I J K L; slot order 1A,1B,1D,1E,1G,1I,1K,1L.
+    a = assign_thirds(list("EFGHIJKL"))
+    assert a[SLOT_WINNER_MATCH["A"]] == "E"  # 1A vs 3E
+    assert a[SLOT_WINNER_MATCH["E"]] == "F"  # 1E vs 3F
+    assert a[SLOT_WINNER_MATCH["L"]] == "K"  # 1L vs 3K
+
+
+def test_assign_thirds_fallback_handles_incomplete():
+    """A non-standard set (not in the table) still yields a legal partial matching."""
+    allowed = dict(THIRD_SLOTS)
+    assignment = assign_thirds(list("ABCD"))  # only 4 qualifiers
+    for match_no, g in assignment.items():
+        assert g in allowed[match_no]
+    assert len(set(assignment.values())) == len(assignment)

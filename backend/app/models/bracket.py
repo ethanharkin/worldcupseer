@@ -6,16 +6,21 @@ the final. The slot template below is FIFA's official one (match numbers 73–10
 the per-slot "allowed third-place groups" sets are taken from the published bracket.
 
 The one piece FIFA distributes as a 495-row lookup table — *which* qualifying third
-goes to *which* of the eight winner slots — is reproduced here as a deterministic
-constraint-respecting assignment (a bipartite matching against the allowed-group
-sets). For any combination of eight qualifying groups this yields a valid bracket;
-it may differ from FIFA's exact canonical row in some combinations. This is a
-for-fun wallchart, so an honest valid assignment is the pragmatic choice.
+goes to *which* of the eight winner slots — is used here verbatim from FIFA's Annex C
+(`bracket_thirds.THIRD_PLACE_TABLE`), so the matchups match the official bracket
+exactly. A deterministic constraint-respecting matching is kept only as a fallback for
+non-standard inputs (e.g. fewer than eight qualifiers from incomplete data).
 
 Pure module: no DB, no randomness. The simulation service consumes these tables.
 """
 
 from __future__ import annotations
+
+from app.models.bracket_thirds import (
+    SLOT_WINNER_MATCH,
+    SLOT_WINNER_ORDER,
+    THIRD_PLACE_TABLE,
+)
 
 # A slot in a Round-of-32 match is one of:
 #   ("W", "A")  -> winner of group A
@@ -92,14 +97,26 @@ THIRD_SLOTS: list[tuple[int, frozenset]] = [
 
 
 def assign_thirds(third_groups: list[str]) -> dict[int, str]:
-    """Map each qualifying third-placed group letter to a Round-of-32 match number,
-    respecting every slot's allowed-group set. Returns {match_no: group_letter}.
+    """Map each qualifying third-placed group letter to a Round-of-32 match number.
+    Returns {match_no: group_letter}.
 
-    Deterministic bipartite matching (Kuhn's augmenting paths) over slots in fixed
-    order; for any valid set of eight qualifying groups a perfect matching exists.
-    Groups that cannot be placed (shouldn't happen for a real 8-of-12 set) are left
-    unassigned and simply omitted."""
+    Uses FIFA's official Annex C table when exactly the standard eight groups qualify
+    (the common case), so the bracket matches the real tournament exactly. Falls back
+    to a deterministic constraint-respecting matching for any non-standard input (e.g.
+    fewer than eight qualifiers from incomplete group data)."""
     groups = sorted(set(third_groups))
+    row = THIRD_PLACE_TABLE.get("".join(groups)) if len(groups) == 8 else None
+    if row is not None:
+        return {
+            SLOT_WINNER_MATCH[w]: third for w, third in zip(SLOT_WINNER_ORDER, row)
+        }
+    return _match_thirds(groups)
+
+
+def _match_thirds(groups: list[str]) -> dict[int, str]:
+    """Fallback: deterministic bipartite matching (Kuhn's augmenting paths) of third
+    groups to slots respecting each slot's allowed-group set. Groups that cannot be
+    placed are omitted. Used only when the official table doesn't apply."""
     # slot match_no -> assigned group; group -> slot match_no
     slot_to_group: dict[int, str] = {}
 
