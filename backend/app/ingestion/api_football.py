@@ -478,6 +478,7 @@ def ingest_team_form(
             rate.matches = s["n"]
             rate.goals_for_per90 = round(mu * s["attack"], 4)
             rate.goals_against_per90 = round(mu * s["defence"], 4)
+            rate.fetched_at = now  # bump freshness on re-fit, not just on first insert
             written += 1
         session.commit()
         result.rows_written = written

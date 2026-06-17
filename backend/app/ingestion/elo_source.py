@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db.models import TeamElo
+from app.db.models import TeamElo, utcnow
 from app.ingestion.budget import BudgetExceeded, reserve
 from app.ingestion.http_client import RateLimitedClient
 from app.ingestion.logging import ingestion_run
@@ -93,6 +93,7 @@ def ingest_elo_ratings(session: Session) -> int:
             row.elo = elo
             row.rank = rank
             row.source = SOURCE
+            row.fetched_at = utcnow()  # bump freshness on re-ingest, not just on insert
             written += 1
 
         session.commit()
