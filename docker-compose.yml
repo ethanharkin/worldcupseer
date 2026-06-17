@@ -1,0 +1,56 @@
+# worldcupseer — single-VPS deployment.
+#
+#   backend    FastAPI API (NOT published to the host; reached only via the
+#              frontend's server-side proxy and by the scheduler)
+#   scheduler  same image, runs the two refresh jobs on a cron (supercronic)
+#   frontend   Next.js; the only published port, bound to localhost so Tailscale
+#              (tailscale serve) is the sole way in — nothing is public.
+#
+# Secrets come from a host .env (see .env.example); the SQLite DB lives on a host
+# bind mount (./data) so it persists and is trivial to back up / migrate.
+services:
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      # Absolute sqlite path on the shared data volume (four slashes = absolute).
+      DATABASE_URL: "sqlite:////data/worldcupseer.db"
+    volumes:
+      - ./data:/data
+    expose:
+      - "8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  scheduler:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: "sqlite:////data/worldcupseer.db"
+    volumes:
+      - ./data:/data
+      - ./deploy:/schedules:ro
+    # supercronic runs the two jobs on schedule; output shows in `compose logs`.
+    command: ["supercronic", "/schedules/crontab"]
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      NODE_ENV: production
+      # Server-side proxy target for /api/* (see next.config.mjs rewrite).
+      BACKEND_INTERNAL_URL: "http://backend:8000"
+    ports:
+      # Bound to loopback only — exposed to your devices via `tailscale serve`,
+      # never to the public internet.
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
