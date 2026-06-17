@@ -18,6 +18,8 @@ export function EdgeMeter({
   const edge = modelProb - bookProb;
   const isValue = edge > 0;
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+  // Clamp bar geometry to [0,100]% so a malformed >1 probability can't bleed past the gauge.
+  const barPct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
 
   return (
     <div className="font-mono text-xs">
@@ -26,7 +28,7 @@ export function EdgeMeter({
         {/* Bookmaker (fair) probability marker. */}
         <div
           className="absolute top-0 bottom-0 w-px bg-text"
-          style={{ left: `${bookProb * 100}%` }}
+          style={{ left: barPct(bookProb) }}
           aria-hidden
         />
         {/* Model probability fill — amber only when +EV. */}
@@ -34,7 +36,7 @@ export function EdgeMeter({
           className={`edge-fill absolute top-0 bottom-0 left-0 ${
             isValue ? "bg-signal/30" : "bg-line/40"
           }`}
-          style={{ width: `${modelProb * 100}%` }}
+          style={{ width: barPct(modelProb) }}
         />
       </div>
       <div className="mt-1 flex justify-between">

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.models import (
+    FINISHED_STATUSES,
     Fixture,
     LineupEntry,
     Player,
@@ -445,7 +446,7 @@ def ingest_team_form(
                 for item in payload.get("response", []) or []:
                     fx = item.get("fixture", {}) or {}
                     fid = fx.get("id")
-                    if fid is None or (fx.get("status", {}) or {}).get("short") not in ("FT", "AET", "PEN"):
+                    if fid is None or (fx.get("status", {}) or {}).get("short") not in FINISHED_STATUSES:
                         continue
                     g = item.get("goals", {}) or {}
                     gh, ga = g.get("home"), g.get("away")
@@ -947,7 +948,7 @@ def ingest_wc2026_player_stats(session: Session, *, refresh: bool = False) -> di
     settings = get_settings()
     finished = list(
         session.execute(
-            select(Fixture).where(Fixture.status_short == "FT")
+            select(Fixture).where(Fixture.status_short.in_(FINISHED_STATUSES))
         ).scalars()
     )
     already = {

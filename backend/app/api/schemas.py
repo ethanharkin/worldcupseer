@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class FreshnessOut(BaseModel):
@@ -105,7 +105,7 @@ class ManualOddsIn(BaseModel):
     fixture_id: int | None = None
     market: str
     selection: str
-    price_decimal: float
+    price_decimal: float = Field(gt=1.0)  # decimal odds are always > 1.0
     line: float | None = None
     bookmaker: str = "paddypower"
 

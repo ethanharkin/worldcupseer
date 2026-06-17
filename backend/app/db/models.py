@@ -29,6 +29,12 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# A fixture is "finished" (score is final, bets/stats can settle) when its
+# API-Football short status is full-time, after extra time, or after penalties.
+# Defined once so settlement, ingestion and the bracket never drift apart.
+FINISHED_STATUSES = ("FT", "AET", "PEN")
+
+
 class Base(DeclarativeBase):
     pass
 

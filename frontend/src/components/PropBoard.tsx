@@ -114,6 +114,7 @@ export function PropBoard({ defaultOpponent }: { defaultOpponent?: string }) {
 
       {selected && !selected.insufficient && (
         <ValueWorkbench
+          key={`${selected.market}:${selected.line ?? ""}:${selected.selection}`}
           player={player.trim()}
           opponent={opponent.trim() || undefined}
           prop={selected}

@@ -14,14 +14,21 @@ export function DuelCards({ matchId }: { matchId: number }) {
   const [state, setState] = useState<"loading" | "done" | "error">("loading");
 
   useEffect(() => {
+    let stale = false;
     setState("loading");
     api
       .duels(matchId)
       .then((d) => {
+        if (stale) return;
         setDuels(d);
         setState("done");
       })
-      .catch(() => setState("error"));
+      .catch(() => {
+        if (!stale) setState("error");
+      });
+    return () => {
+      stale = true;
+    };
   }, [matchId]);
 
   if (state === "loading")

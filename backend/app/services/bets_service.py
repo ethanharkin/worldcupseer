@@ -12,7 +12,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Bet, Fixture, PlayerMatchStat, utcnow
+from app.db.models import FINISHED_STATUSES, Bet, Fixture, PlayerMatchStat, utcnow
 from app.ingestion.team_aliases import canonical_team_key
 from app.ingestion.util import name_key
 
@@ -96,7 +96,7 @@ def delete_bet(session: Session, bet_id: int) -> bool:
 def _grade_match_bet(bet: Bet, fx: Fixture) -> str | None:
     """Return won|lost|void for an auto-gradable match bet, or None if it can't be
     graded yet (not finished, no score, or selection can't be matched — never guess)."""
-    if fx.status_short != "FT" or fx.home_goals is None or fx.away_goals is None:
+    if fx.status_short not in FINISHED_STATUSES or fx.home_goals is None or fx.away_goals is None:
         return None
     hg, ag = fx.home_goals, fx.away_goals
 
@@ -165,7 +165,7 @@ def _grade_player_bet(session: Session, bet: Bet, fx: Fixture) -> str | None:
     None if it can't be graded yet (fixture not finished, or no line ingested —
     never guessed). A player who didn't feature (0 minutes) voids — books refund
     props on a no-show."""
-    if fx.status_short != "FT":
+    if fx.status_short not in FINISHED_STATUSES:
         return None
     stat = _find_match_stat(session, bet.fixture_id, bet.player or bet.selection)
     if stat is None:

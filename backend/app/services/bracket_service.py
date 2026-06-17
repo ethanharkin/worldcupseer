@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db.models import Fixture, SimState, TeamGroup, TeamRate
+from app.db.models import FINISHED_STATUSES, Fixture, SimState, TeamGroup, TeamRate
 from app.models.bracket import (
     KNOCKOUT_PAIRS,
     R32_TEMPLATE,
@@ -38,7 +38,6 @@ from app.models.factors import compute_baselines
 from app.models.goals import expected_team_goals
 from app.services.value_service import _best_team_rate, _team_elo
 
-_FINISHED = ("FT", "AET", "PEN")
 _FINAL_MATCH = 104
 _FALLBACK_LAMBDA = 1.3  # only used if a team has no rate at all (keeps the bracket whole)
 
@@ -196,7 +195,7 @@ def _simulate_groups(
         if h not in rows or a not in rows:
             continue  # not a group-stage WC fixture we have labels for
         label = meta[h]["group"]
-        real = fx.status_short in _FINISHED and fx.home_goals is not None and fx.away_goals is not None
+        real = fx.status_short in FINISHED_STATUSES and fx.home_goals is not None and fx.away_goals is not None
         if real:
             gh, ga = fx.home_goals, fx.away_goals
         else:
@@ -324,17 +323,27 @@ def _simulate_knockout(
 # --------------------------------------------------------------------------- #
 # Public entry points
 # --------------------------------------------------------------------------- #
+def _unavailable(message: str) -> dict:
+    return {
+        "available": False, "message": message,
+        "groups": [], "knockout": [], "thirds": [], "champion": None,
+    }
+
+
 def get_bracket(session: Session) -> dict:
     """Compute the full predicted bracket from current state + live results."""
     state = _get_state(session)
+    # Need the full 12×4 draw before the official bracket can be built; bail honestly
+    # on partial/missing group data rather than indexing into a short standings table.
+    groups_map, _meta = _team_meta(session)
+    if len(groups_map) < 12 or any(len(tids) != 4 for tids in groups_map.values()):
+        return _unavailable(
+            "Incomplete group draw — run `groups` to ingest all 12 groups (A–L)."
+        )
     lam = _LambdaCache(session=session, weight=get_settings().elo_anchor_weight)
     standings, winners, runners, thirds = _simulate_groups(session, lam, state)
     if not standings:
-        return {
-            "available": False,
-            "message": "No group labels — run `groups` to ingest the draw.",
-            "groups": [], "knockout": [], "thirds": [], "champion": None,
-        }
+        return _unavailable("No group labels — run `groups` to ingest the draw.")
     matches, thirds_ranking, champion = _simulate_knockout(
         session, lam, state, winners, runners, thirds
     )

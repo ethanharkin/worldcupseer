@@ -60,11 +60,15 @@ def devig_snapshots(rows: list) -> list[DeviggedMarket]:
     for (bookmaker, market, line), members in groups.items():
         prices = [m.price_decimal for m in members]
         implied = [implied_probability(p) or 0.0 for p in prices]
-        if len(members) >= 2:
+        # remove_vig_proportional drops prices <= 1.0, so de-vig only when EVERY
+        # member price is valid — otherwise `fair` would be shorter than `members`
+        # and zip would mis-pair fair probabilities onto the wrong selections.
+        all_valid = all(p and p > 1.0 for p in prices)
+        if len(members) >= 2 and all_valid:
             fair, overround = remove_vig_proportional(prices)
             devigged = True
         else:
-            fair = implied[:]  # single-sided: fair == raw implied
+            fair = implied[:]  # single-sided or an invalid price present: no de-vig
             overround = None
             devigged = False
         out.append(

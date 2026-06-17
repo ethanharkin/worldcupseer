@@ -54,6 +54,24 @@ def test_latest_price_per_outcome_wins():
     assert over.price_decimal == 1.80
 
 
+def test_invalid_price_does_not_misalign_outcomes():
+    """A member with an invalid (<=1.0) price must not shorten the de-vigged list and
+    mis-pair fair probabilities onto the wrong selections, nor fabricate a fair=1.0."""
+    rows = [
+        Row("paddypower", "totals", "Over", 2.5, 2.00, _t(0)),
+        Row("paddypower", "totals", "Under", 2.5, 1.00, _t(0)),  # invalid odds
+    ]
+    [m] = devig_snapshots(rows)
+    # one outcome per member, each kept against its own selection
+    assert len(m.outcomes) == 2
+    sels = {o.selection for o in m.outcomes}
+    assert sels == {"Over", "Under"}
+    # cannot honestly de-vig with a bad price → not devigged, no fabricated fair=1.0
+    assert m.devigged is False
+    over = next(o for o in m.outcomes if o.selection == "Over")
+    assert over.fair == approx(0.5, abs=1e-3)  # raw implied 1/2.0, not a vig-removed 1.0
+
+
 def test_groups_split_by_market_and_line():
     rows = [
         Row("paddypower", "totals", "Over", 2.5, 1.9, _t(0)),
