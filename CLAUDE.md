@@ -147,6 +147,30 @@ Then open http://localhost:3000. Windows one-shot: `scripts/dev.ps1` (run via
 
 Tests: `cd backend && .venv/Scripts/python.exe -m pytest`.
 
+## Deployment (optional — for remote/holiday access)
+
+The app also runs on a small always-on VPS via Docker so it's reachable away from
+the dev machine. Full runbook in **`DEPLOY.md`**; public repo at
+`github.com/ethanharkin/worldcupseer`.
+
+- **Stack:** `docker-compose.yml` runs three services — `backend` (FastAPI,
+  internal only), `scheduler` (same image, runs the refresh jobs on cron via
+  **supercronic**, see `deploy/crontab` + `deploy/*.sh` mirroring the Windows Task
+  Scheduler jobs), and `frontend` (Next.js, the only published port, bound to
+  `127.0.0.1`). SQLite lives on a host bind mount (`./data`); secrets come from a
+  host `.env` (never imaged). **Tailscale** (`tailscale serve`) is the only way in
+  — no public exposure, no domain, no in-app auth.
+- **Single origin, no CORS:** the frontend proxies `/api/*` to the backend via a
+  `next.config.mjs` rewrite (server-side), so the browser only ever hits the
+  frontend origin. The client uses relative URLs (`NEXT_PUBLIC_API_BASE=""`).
+- **GOTCHA (caused a real bug):** Next.js evaluates `rewrites()` at **build time**
+  and bakes it into the build — it does NOT re-read the config at runtime. So
+  `BACKEND_INTERNAL_URL` must be set in the **build stage** of `frontend/Dockerfile`
+  (not just at runtime/compose), or the `/api` proxy bakes empty and every API call
+  404s ("backend unreachable" despite a healthy backend).
+- **DB/secrets** are gitignored, so on the VPS they're copied across separately
+  (`scp` the real `.env` and `data/worldcupseer.db`), not cloned.
+
 ## CLI (run from `backend/`)
 
 | Command | Purpose |
