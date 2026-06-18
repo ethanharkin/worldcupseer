@@ -1,4 +1,4 @@
-# Deploying worldcupseer to a VPS (so you can use it on holiday)
+# Deploying worldcupseer to a Droplet (so you can use it on holiday)
 
 A small always-on Linux box runs the whole app in Docker; **Tailscale** makes it
 reachable from your phone over a private network — no public exposure, no domain,
@@ -7,7 +7,7 @@ no login code, no CORS. Nothing here depends on your laptop or home being on.
 ## Architecture
 
 ```
-  your phone ──(Tailscale, private)──► VPS
+  your phone ──(Tailscale, private)──► Droplet
                                         ├─ frontend (Next.js, :3000, localhost-only)
                                         │     └─ proxies /api/* ─► backend
                                         ├─ backend  (FastAPI, internal only)
@@ -24,24 +24,46 @@ sole way in.
 
 ## 0. Prerequisites
 
-- A VPS: **Ubuntu 24.04, amd64, ≥ 4 GB RAM** recommended (the Python data stack
-  loads in two containers; 2 GB can work but is tight). Hetzner CX22 (~€4.5/mo)
-  or a DigitalOcean/Vultr equivalent are fine.
+- A **DigitalOcean** account (https://www.digitalocean.com — new accounts usually
+  get free trial credit, enough for a holiday's worth of hosting).
 - A free **Tailscale** account (https://tailscale.com) and the Tailscale app on
   your phone.
 - Your existing API keys (already in your local `.env`).
 
+The Droplet you'll create: **Ubuntu 24.04 LTS, Basic plan, ≥ 4 GB RAM**. The
+Python data stack loads in two containers, so 4 GB is comfortable (2 GB is tight).
+DigitalOcean Droplets are x86/amd64 by default, which is what the images need —
+nothing to change there.
+
 ---
 
-## 1. Provision the VPS and log in
+## 1. Create the Droplet (DigitalOcean) and log in
 
-Create the server, then from your machine:
+1. First, generate an SSH key on your **local** machine (PowerShell or Git Bash),
+   if you don't already have one:
+   ```bash
+   ssh-keygen -t ed25519        # press Enter through the prompts
+   cat ~/.ssh/id_ed25519.pub    # copy this whole line for step 5 below
+   ```
+2. In DigitalOcean: **Create → Droplets**.
+3. **Choose region:** closest to where you'll be on holiday (lower latency).
+4. **Choose an image:** Ubuntu **24.04 (LTS) x64**.
+5. **Choose size:** **Basic** → CPU **Regular** (or Premium Intel/AMD) → the
+   **4 GB RAM / 2 vCPU** option (~$24/mo, billed hourly — destroy it when you're
+   back and you only pay for the days used).
+6. **Authentication:** **SSH Key → New SSH Key**, paste the public key from step 1
+   (recommended). Password auth also works if you prefer.
+7. Optionally name it `worldcupseer`, then **Create Droplet**. After ~30s you'll
+   see its **public IPv4 address**.
+
+Then log in from your machine:
 
 ```bash
-ssh root@YOUR_VPS_IP
+ssh root@YOUR_DROPLET_IP      # accept the host-key prompt the first time
 ```
 
-(Use a non-root sudo user if you prefer; prefix the docker commands with `sudo`.)
+(Prefer a non-root sudo user? Create one, and prefix the `docker` commands below
+with `sudo`.)
 
 ## 2. Install Docker
 
@@ -50,7 +72,7 @@ curl -fsSL https://get.docker.com | sh
 docker --version && docker compose version
 ```
 
-## 3. Install Tailscale on the VPS
+## 3. Install Tailscale on the Droplet
 
 ```bash
 curl -fsSL https://tailscale.com/install.sh | sh
@@ -60,7 +82,7 @@ tailscale up        # opens a login URL — authenticate with your account
 In the Tailscale **admin console → Settings → Features**, enable **HTTPS
 Certificates** and **MagicDNS** (needed for the `https://…ts.net` URL in step 8).
 
-## 4. Get the code onto the VPS
+## 4. Get the code onto the Droplet
 
 ```bash
 git clone <YOUR_REPO_URL> worldcupseer   # or: scp -r the project up
@@ -73,10 +95,10 @@ Create `.env` in the repo root with your real keys. Easiest is to copy your loca
 one up (run this on your **local** machine):
 
 ```bash
-scp .env root@YOUR_VPS_IP:~/worldcupseer/.env
+scp .env root@YOUR_DROPLET_IP:~/worldcupseer/.env
 ```
 
-…or on the VPS: `cp .env.example .env` then edit in your `API_FOOTBALL_KEY`,
+…or on the Droplet: `cp .env.example .env` then edit in your `API_FOOTBALL_KEY`,
 `ODDS_API_KEY`, `ANTHROPIC_API_KEY`, etc. (`DATABASE_URL`, ports and
 `NEXT_PUBLIC_API_BASE` from `.env` are ignored in the container — compose sets the
 right values — so you only need the keys/budgets/staking settings.)
@@ -87,8 +109,8 @@ The DB lives on a host bind mount at `./data`. Copy your current SQLite file up 
 you keep all ingested data, bets and CLV (run on your **local** machine):
 
 ```bash
-ssh root@YOUR_VPS_IP "mkdir -p ~/worldcupseer/data"
-scp data/worldcupseer.db root@YOUR_VPS_IP:~/worldcupseer/data/worldcupseer.db
+ssh root@YOUR_DROPLET_IP "mkdir -p ~/worldcupseer/data"
+scp data/worldcupseer.db root@YOUR_DROPLET_IP:~/worldcupseer/data/worldcupseer.db
 ```
 
 (Starting fresh instead? Skip this — the schema is created on first boot, then run
@@ -154,7 +176,7 @@ cp ~/worldcupseer/data/worldcupseer.db ~/worldcupseer.db.bak
 ## Important notes
 
 - **Turn off your local Windows scheduled tasks** (or just leave the laptop off)
-  while the VPS is live. Otherwise two instances ingest with the same API keys —
+  while the Droplet is live. Otherwise two instances ingest with the same API keys —
   doubling budget spend — and your laptop's DB diverges from the cloud one (the
   cloud is now the source of truth). Re-enable them when you're back if you want to
   go local again, after copying the cloud DB back down.
@@ -166,4 +188,4 @@ cp ~/worldcupseer/data/worldcupseer.db ~/worldcupseer.db.bak
 - **Security:** the app still has no in-app login, but it's only reachable over
   your private tailnet, so that's acceptable for single-user use. Keep `.env` off
   git (it already is) and never run `tailscale funnel`.
-- **Cost:** ~€4.5–7/mo for the VPS; Tailscale is free for personal use.
+- **Cost:** ~$24/mo for the 4 GB Droplet (billed hourly, so destroy it when you get back and pay only for the days used); Tailscale is free for personal use.
