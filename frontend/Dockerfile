@@ -9,9 +9,13 @@ RUN npm ci
 
 COPY . .
 
-# Empty base URL => the client uses relative /api/* paths (same origin), which the
-# Next rewrite forwards to the backend. Baked at build time (NEXT_PUBLIC_* inlines).
-ENV NEXT_PUBLIC_API_BASE=""
+# Both of these must be set at BUILD time:
+#  - NEXT_PUBLIC_API_BASE="" => the client uses relative /api/* paths (same origin).
+#  - BACKEND_INTERNAL_URL    => Next bakes rewrites() into the build at build time
+#    (it does NOT re-read next.config at runtime), so the /api/* proxy target has to
+#    be present now or the proxy bakes empty and every /api call 404s.
+ENV NEXT_PUBLIC_API_BASE="" \
+    BACKEND_INTERNAL_URL="http://backend:8000"
 RUN npm run build
 
 FROM node:22-alpine AS run
