@@ -35,8 +35,9 @@ services:
     volumes:
       - ./data:/data
       - ./deploy:/schedules:ro
-    # supercronic runs the two jobs on schedule; output shows in `compose logs`.
-    command: ["supercronic", "/schedules/crontab"]
+    # A small shell loop runs the two refresh jobs every 15 min; output shows in
+    # `compose logs scheduler`. (Replaced supercronic, which crashed as PID 1 here.)
+    command: ["sh", "/schedules/scheduler-loop.sh"]
     depends_on:
       - backend
     restart: unless-stopped

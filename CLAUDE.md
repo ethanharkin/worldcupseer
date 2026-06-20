@@ -154,9 +154,10 @@ the dev machine. Full runbook in **`DEPLOY.md`**; public repo at
 `github.com/ethanharkin/worldcupseer`.
 
 - **Stack:** `docker-compose.yml` runs three services — `backend` (FastAPI,
-  internal only), `scheduler` (same image, runs the refresh jobs on cron via
-  **supercronic**, see `deploy/crontab` + `deploy/*.sh` mirroring the Windows Task
-  Scheduler jobs), and `frontend` (Next.js, the only published port, bound to
+  internal only), `scheduler` (same image, runs the refresh jobs every ~15 min via
+  a dependency-free shell loop `deploy/scheduler-loop.sh` over `deploy/*.sh`, which
+  mirror the Windows Task Scheduler jobs — supercronic was dropped after it crashed
+  as PID 1 in-container), and `frontend` (Next.js, the only published port, bound to
   `127.0.0.1`). SQLite lives on a host bind mount (`./data`); secrets come from a
   host `.env` (never imaged). **Tailscale** (`tailscale serve`) is the only way in
   — no public exposure, no domain, no in-app auth.

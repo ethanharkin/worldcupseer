@@ -12,7 +12,7 @@ no login code, no CORS. Nothing here depends on your laptop or home being on.
                                         │     └─ proxies /api/* ─► backend
                                         ├─ backend  (FastAPI, internal only)
                                         └─ scheduler (same image; runs the 2 refresh
-                                                       jobs on cron via supercronic)
+                                                       jobs every ~15 min via a shell loop)
         SQLite DB → host bind mount ./data  (persists, easy to back up)
         Secrets   → host .env (never baked into an image)
 ```

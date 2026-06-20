@@ -1,21 +1,15 @@
 # Backend image — FastAPI API + the ingestion/model stack.
 # The SAME image runs the scheduled refresh jobs (see the `scheduler` service in
-# docker-compose.yml), which is why supercronic is installed here.
+# docker-compose.yml), which just runs a small shell loop over the CLI.
 FROM python:3.14-slim
 
 # System libs: build tools + libxml2/xslt so lxml (pulled in by the soccerdata
-# scrapers) builds if a wheel isn't available; curl for fetching supercronic and
-# for the container healthcheck. Kept lean, but we favour a reliable build over a
-# few MB since this runs unattended while you're away.
+# scrapers) builds if a wheel isn't available; curl for the container healthcheck.
+# Kept lean, but we favour a reliable build over a few MB since this runs
+# unattended while you're away.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential libxml2-dev libxslt1-dev curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-
-# supercronic: a container-friendly cron runner used by the scheduler service.
-ARG SUPERCRONIC_VERSION=v0.2.33
-RUN curl -fsSLo /usr/local/bin/supercronic \
-      "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
-    && chmod +x /usr/local/bin/supercronic
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
