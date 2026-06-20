@@ -33,6 +33,10 @@ export default function Home() {
   const [showBetLog, setShowBetLog] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
   const [showBracket, setShowBracket] = useState(false);
+  // On phones the rail and detail can't sit side by side, so we show one at a
+  // time: the match list, or the selected match's detail (with a Back button).
+  // On md+ both are always visible and this is ignored.
+  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
 
   useEffect(() => {
     (async () => {
@@ -61,16 +65,16 @@ export default function Home() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="flex items-baseline justify-between border-b rule px-4 py-3">
+      <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2 border-b rule px-4 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="font-display text-xl font-extrabold tracking-tight text-text">
             worldcup<span className="text-signal">seer</span>
           </h1>
-          <span className="font-mono text-[11px] uppercase tracking-widest text-muted">
+          <span className="hidden font-mono text-[11px] uppercase tracking-widest text-muted sm:inline">
             value terminal · 2026
           </span>
         </div>
-        <div className="flex items-baseline gap-3">
+        <div className="flex flex-wrap items-baseline gap-2">
           <button
             onClick={() => setShowBracket(true)}
             className="border rule px-2 py-1 font-mono text-[11px] uppercase tracking-wide text-muted row-hover"
@@ -111,7 +115,11 @@ export default function Home() {
       {status && <SourceBar sources={status.sources} />}
 
       <div className="flex flex-1 flex-col md:flex-row">
-        <aside className="w-full shrink-0 border-b rule md:w-80 md:border-b-0 md:border-r">
+        <aside
+          className={`${
+            mobileView === "detail" ? "hidden md:block" : "block"
+          } w-full shrink-0 border-b rule md:w-80 md:border-b-0 md:border-r`}
+        >
           <div className="flex items-center gap-2 border-b rule px-3 py-2">
             {hasLive && (
               <RailTab
@@ -147,20 +155,34 @@ export default function Home() {
             <FixtureRail
               fixtures={fixtures}
               selectedId={selectedFixture?.id ?? null}
-              onSelect={(id) =>
-                setSelectedFixture(fixtures.find((f) => f.id === id) ?? null)
-              }
+              onSelect={(id) => {
+                setSelectedFixture(fixtures.find((f) => f.id === id) ?? null);
+                setMobileView("detail");
+              }}
             />
           ) : (
             <MatchRail
               matches={matches}
               selectedId={selectedMatch?.match_id ?? null}
-              onSelect={setSelectedMatch}
+              onSelect={(m) => {
+                setSelectedMatch(m);
+                setMobileView("detail");
+              }}
             />
           )}
         </aside>
 
-        <main className="flex-1 p-4 md:p-6">
+        <main
+          className={`${
+            mobileView === "detail" ? "block" : "hidden md:block"
+          } min-w-0 flex-1 p-4 md:p-6`}
+        >
+          <button
+            onClick={() => setMobileView("list")}
+            className="mb-4 border rule px-3 py-1.5 font-mono text-[11px] uppercase tracking-wide text-signal row-hover md:hidden"
+          >
+            ← Matches
+          </button>
           {view === "live" && selectedFixture ? (
             <FixtureView fixture={selectedFixture} />
           ) : view === "wc2022" && selectedMatch ? (
